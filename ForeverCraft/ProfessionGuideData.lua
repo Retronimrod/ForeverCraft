@@ -36,6 +36,7 @@ addon.professionGuides = {
 }
 
 local guides = addon.professionGuides
+guides[197].id = 197
 
 local function addGuide(id, english, german, sources, gathering)
     local ranks = {}
@@ -50,7 +51,7 @@ local function addGuide(id, english, german, sources, gathering)
         }
         if source.item and source.level == false then ranks[index].requiresLevel = nil end
     end
-    guides[id] = { ranks = ranks, names = { english, german } }
+    guides[id] = { id = id, ranks = ranks, names = { english, german } }
 end
 
 local function factions(horde, alliance)

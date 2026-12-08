@@ -65,28 +65,38 @@ events:SetScript("OnEvent", function(_, event, _, _, spell)
 end)
 
 function addon.BuildWorkshopLog(column)
-    local function line(font, y, height)
-        local text = column:CreateFontString(nil, "OVERLAY", font)
-        text:SetPoint("TOPLEFT", 14, y)
-        text:SetPoint("TOPRIGHT", -14, y)
-        text:SetHeight(height)
-        text:SetJustifyH("LEFT")
+    -- One flow layout from the central rhythm (ui.theme) and the central font roles (ui.FONTS): heading and period
+    -- centred as one head group, the statistics left aligned with equal section gaps; the two offer buttons keep their
+    -- own fixed place at the bottom edge, so the log's length never moves them. What is left between the last line and
+    -- the buttons stays free for the scene.
+    local T = addon.ui.theme
+    local pad, top, section, lineGap = T.panel.pad, T.window.inset, T.section, T.line
+    local function line(role, justify)
+        local text = addon.ui.applyFont(column:CreateFontString(nil, "OVERLAY"), role)
+        text:SetJustifyH(justify or "LEFT")
         text:SetJustifyV("TOP")
+        text:SetWordWrap(true)
         return text
     end
-
-    local heading = line("GameFontNormal", -18, 18)
-    heading:SetJustifyH("CENTER")
-    local period = line("GameFontHighlightSmall", -39, 16)
-    period:SetJustifyH("CENTER")
-    local crafted = line("GameFontNormal", -67, 17)
-    local recipes = line("GameFontHighlightSmall", -90, 105)
-    recipes:SetSpacing(3)
-    local progress = line("GameFontNormal", -205, 17)
-    local skills = line("GameFontHighlightSmall", -228, 110)
-    skills:SetSpacing(3)
-    -- Ends above the offer buttons at the bottom of the card.
-    skills:SetPoint("BOTTOM", column, "BOTTOM", 0, 146)
+    local heading, period = line("boxTitle", "CENTER"), line("secondaryText", "CENTER")
+    local crafted, recipes = line("sectionTitle"), line("standardText")
+    local progress, skills = line("sectionTitle"), line("standardText")
+    recipes:SetSpacing(lineGap)
+    skills:SetSpacing(lineGap)
+    local blocks = { heading, period, crafted, recipes, progress, skills }
+    local bottom = 0
+    local function reflow()
+        local width = math.max(60, (column:GetWidth() or 0) - 2 * pad)
+        local y = top
+        for index, block in ipairs(blocks) do
+            block:ClearAllPoints()
+            block:SetWidth(width)
+            if index > 1 then y = y + ((index == 3 or index == 5) and section or lineGap) end
+            block:SetPoint("TOPLEFT", column, "TOPLEFT", pad, -y)
+            y = y + math.ceil(block:GetStringHeight() or 0)
+        end
+        bottom = y
+    end
 
     refresh = function(force)
         if not force and not column:IsVisible() then return end
@@ -130,6 +140,13 @@ function addon.BuildWorkshopLog(column)
         recipes:SetText(#recent > 0 and table.concat(recent, "\n") or words.noCrafts)
         progress:SetText(words.progress)
         skills:SetText(#skillLines > 0 and table.concat(skillLines, "\n") or words.noProgress)
+        reflow()
     end
-    column.refreshText = function() refresh(true) end
+    column:HookScript("OnSizeChanged", reflow)
+    -- where the text of the card ends (top offset), for the motif below it
+    column.textBottom = function() return bottom end
+    column.refreshText = function()
+        refresh(true)
+        if column.layoutMotif then column.layoutMotif() end
+    end
 end

@@ -1,4 +1,4 @@
-"""Build an optional ForeverCraft release with fresh Forever skill thresholds."""
+"""Build an optional ForeverCraft release with fresh Forever recipe data and skill thresholds."""
 
 import argparse
 import hashlib
@@ -69,11 +69,187 @@ def read_thresholds(archive):
     return version[1], builds.pop(), rows, license_text
 
 
+LUA_TOKEN = re.compile(r'\s+|--[^\n]*|("(?:\\.|[^"\\])*")|(-?\d+)|([A-Za-z_]\w*)|([{}\[\]=,])')
+
+
+def parse_lua(text):
+    """Parse one Lua table literal (numbers, strings, booleans, nested tables)."""
+    tokens, position = [], 0
+    while position < len(text):
+        match = LUA_TOKEN.match(text, position)
+        if not match:
+            break
+        position = match.end()
+        if match[1]:
+            tokens.append(("value", match[1][1:-1]))
+        elif match[2]:
+            tokens.append(("value", int(match[2])))
+        elif match[3]:
+            word = match[3]
+            tokens.append(("value", word == "true") if word in ("true", "false") else ("name", word))
+        elif match[4]:
+            tokens.append(("symbol", match[4]))
+    index = 0
+
+    def take(expected=None):
+        nonlocal index
+        token = tokens[index]
+        if expected and token != ("symbol", expected):
+            raise ValueError(f"Unexpected Lua layout near {token}")
+        index += 1
+        return token
+
+    def value():
+        if tokens[index] != ("symbol", "{"):
+            return take()[1]
+        take("{")
+        table, auto = {}, 1
+        while tokens[index] != ("symbol", "}"):
+            if tokens[index] == ("symbol", "["):
+                take()
+                key = take()[1]
+                take("]")
+                take("=")
+                table[key] = value()
+            elif tokens[index][0] == "name":
+                key = take()[1]
+                take("=")
+                table[key] = value()
+            else:
+                table[auto] = value()
+                auto += 1
+            if tokens[index] == ("symbol", ","):
+                take()
+        take("}")
+        return table
+
+    return value()
+
+
+def lua_calls(content, call):
+    """Table arguments of every `lib:<call>(` in a file (optionally after a profession id)."""
+    return [(int(match[1]) if match[1] else None, parse_lua(content[match.end() - 1:]))
+            for match in re.finditer(rf"lib:{call}\((?:(\d+), )?\{{", content)]
+
+
+def read_recipes(archive):
+    """Compact recipe rows from WoW Forever's own data. Values the library borrowed from other
+    game versions (required skill, emulator sources, hidden flags) are deliberately left out."""
+    professions, borrowed, files = {}, set(), {}
+    with ZipFile(io.BytesIO(archive)) as source:
+        for name in source.namelist():
+            if name.startswith("ProfessionDB/Data/Forever/_core/") and name.endswith(".lua"):
+                files[name.rsplit("/", 1)[1]] = source.read(name).decode("utf-8-sig").replace("\r\n", "\n")
+    for content in files.values():
+        for ids in re.findall(r'lib:LoadBorrowed\("requiredSkill", "\w+", \{([\d,\s]*)\}', content):
+            borrowed.update(int(value) for value in re.findall(r"\d+", ids))
+
+    def single(file, call):
+        calls = lua_calls(files.get(file, ""), call)
+        if not calls:
+            raise ValueError(f"Missing {call} in {file}")
+        return calls[0][1]
+
+    teaching = single("RecipeItems.lua", "LoadRecipeItems")
+    acquire = single("AcquireMethods.lua", "LoadAcquireMethods")
+    vendors = single("VendorSources.lua", "LoadSources")
+    factions = single("VendorSources.lua", "LoadSourceFactions")
+    costs = single("VendorSources.lua", "LoadVendorCosts")
+    names = single("VendorSources.lua", "LoadSourceNames")
+    for content in files.values():
+        for profession, recipes in lua_calls(content, "LoadCore"):
+            if profession is None:
+                continue
+            rows = professions.setdefault(profession, {})
+            for recipe_id, fields in recipes.items():
+                row = {}
+                if fields.get("craftedItemId"):
+                    row["o"] = fields["craftedItemId"]
+                reagents = fields.get("reagents") or {}
+                if reagents:
+                    row["r"] = [n for item in sorted(reagents) for n in (item, reagents[item])]
+                required = fields.get("requiredSkill") if recipe_id not in borrowed else None
+                if required:
+                    row["s"] = required
+                orange = (fields.get("difficulty") or {}).get(1, 0)
+                # A client value of 1 is also the placeholder for "not set".
+                if orange > 1 or (orange == 1 and required == 1):
+                    row["d"] = orange
+                item = fields.get("itemId") or teaching.get(recipe_id)
+                if item:
+                    row["t"] = item
+                for key, field in (("p", "requiredSpec"), ("e", "enchantId"), ("w", "enchantSlot")):
+                    if fields.get(field):
+                        row[key] = fields[field]
+                if acquire.get(recipe_id) == 1:
+                    row["a"] = True
+                rows[recipe_id] = row
+    if sum(map(len, professions.values())) == 0:
+        raise ValueError("No recipe rows found")
+    sellers = {}
+    for recipe_id, kinds in vendors.items():
+        entries = []
+        for npc in kinds.get("v", {}).values():
+            price = (costs.get(recipe_id) or {}).get(npc) or {}
+            entry = [npc]
+            for part in price.values():
+                kind = "g" if "g" in part else "c" if "c" in part else "i"
+                entry.append({"kind": kind, "id": None if kind == "g" else part[kind],
+                              "n": part["g"] if kind == "g" else part.get("n", 1)})
+            entries.append(entry)
+        sellers[recipe_id] = entries
+    npcs = {npc: (names.get(npc), factions.get(npc)) for entries in sellers.values() for npc, *_ in entries}
+    return professions, sellers, npcs
+
+
+def lua_value(value):
+    if value is True:
+        return "true"
+    if value is None:
+        return "nil"
+    if isinstance(value, str):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, list):
+        return "{" + ",".join(map(lua_value, value)) + "}"
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{k}={lua_value(v)}" for k, v in value.items() if v is not None) + "}"
+    return str(value)
+
+
+def recipe_snapshot(upstream, build, professions, sellers, npcs):
+    lines = [
+        f"-- Recipe data from LibProfessionDB {upstream}, WoW Forever build {build}. Generated by",
+        "-- tools/update_profession_data.py; do not edit. Copyright (c) 2026 Pimptasty, MIT License,",
+        "-- see LibProfessionDB-LICENSE.txt. Only WoW Forever's own values; skill tiers are in",
+        "-- SkillThresholdData.lua. o=output r=reagents{item,count} s=required skill d=orange",
+        "-- t=teaching item p=specialization e=enchant w=enchant slot a=learned with the profession",
+        "local _, addon = ...",
+        f'addon.recipeSnapshot = {{ version = "{upstream}", build = "{build}", professions = {{}},',
+        "    vendors = {}, npcs = {} }",
+        "local snapshot = addon.recipeSnapshot",
+    ]
+    for profession in sorted(professions):
+        # One function per profession keeps each below Lua 5.1's constant limit.
+        rows = sorted(professions[profession].items())
+        lines.append(f"snapshot.professions[{profession}] = (function() return {{")
+        lines += [f"[{key}]={lua_value(row)}," for key, row in rows]
+        lines.append("} end)()")
+    lines += [f"snapshot.vendors[{key}] = {lua_value(sellers[key])}" for key in sorted(sellers)]
+    lines += [f"snapshot.npcs[{key}] = {{ {lua_value(npcs[key][0])}, {lua_value(npcs[key][1])} }}"
+              for key in sorted(npcs)]
+    return "\n".join(lines) + "\n"
+
+
+def body(snapshot):
+    return "\n".join(line for line in snapshot.splitlines() if not line.startswith("--") and "version =" not in line)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, help="Use a local LibProfessionDB ZIP")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
-    parser.add_argument("--force", action="store_true", help="Build even if recipe thresholds match")
+    parser.add_argument("--force", action="store_true", help="Build even if the recipe data matches")
+    parser.add_argument("--write", action="store_true", help="Also update the snapshots in the source folder")
     args = parser.parse_args()
     archive = args.archive.read_bytes() if args.archive else fetch_forever_archive(os.environ["CURSEFORGE_API_KEY"])
     upstream, build, rows, license_text = read_thresholds(archive)
@@ -82,16 +258,24 @@ def main():
     old_rows = {int(row[0]): tuple(map(int, row[1:])) for row in SNAPSHOT_ROW.findall(current)}
     if len(rows) < len(old_rows) * 0.9:
         raise ValueError(f"Import lost too many recipe thresholds: {len(old_rows)} → {len(rows)}")
+    professions, sellers, npcs = read_recipes(archive)
+    recipes = recipe_snapshot(upstream, build, professions, sellers, npcs)
+    count = sum(map(len, professions.values()))
+    bundled = addon / "RecipeSnapshot.lua"
+    old_recipes = bundled.read_text(encoding="utf-8") if bundled.exists() else ""
+    old_count = len(re.findall(r"^\[\d+\]=\{", old_recipes, re.M))
+    if count < old_count * 0.9:
+        raise ValueError(f"Import lost too many recipes: {old_count} → {count}")
     output = os.environ.get("GITHUB_OUTPUT")
-    if rows == old_rows and not args.force:
-        print(f"Skill thresholds match the bundled snapshot ({len(rows)} recipes).")
+    if rows == old_rows and body(recipes) == body(old_recipes) and not (args.force or args.write):
+        print(f"Recipe data matches the bundled snapshot ({count} recipes, {len(rows)} skill tiers).")
         if output:
             with open(output, "a") as handle:
                 handle.write("changed=false\n")
         return
 
     data = "".join(f"    [{key}] = {{ {a}, {b}, {c} }},\n" for key, (a, b, c) in sorted(rows.items()))
-    digest = hashlib.sha256(data.encode()).hexdigest()[:10]
+    digest = hashlib.sha256((data + body(recipes)).encode()).hexdigest()[:10]
     toc = (addon / "ForeverCraft_Forever.toc").read_text()
     base = re.search(r"^## Version: (\S+)$", toc, re.M)[1]
     version = f"{base}.db.{upstream}.{digest}"
@@ -100,6 +284,12 @@ def main():
         "-- Copyright (c) 2026 Pimptasty. See LibProfessionDB-LICENSE.txt.\n"
         'local _, addon = ...\naddon.skillThresholdData = {\n' + data + "}\n"
     )
+    if args.write:
+        (addon / "SkillThresholdData.lua").write_text(snapshot, encoding="utf-8")
+        bundled.write_text(recipes, encoding="utf-8")
+        (addon / "LibProfessionDB-LICENSE.txt").write_bytes(license_text)
+        print(f"Updated source snapshots: {count} recipes, {len(rows)} skill tiers.")
+        return
     args.output.mkdir(parents=True, exist_ok=True)
     bundle = args.output / f"ForeverCraft-v{version}.zip"
     with ZipFile(bundle, "w", ZIP_DEFLATED) as package:
@@ -109,6 +299,8 @@ def main():
             target = path.relative_to(ROOT).as_posix()
             if path.name == "SkillThresholdData.lua":
                 package.writestr(target, snapshot)
+            elif path.name == "RecipeSnapshot.lua":
+                package.writestr(target, recipes)
             elif path.name == "LibProfessionDB-LICENSE.txt":
                 package.writestr(target, license_text)
             elif path.name in {"Core.lua", "README.txt", "ForeverCraft_Forever.toc"}:

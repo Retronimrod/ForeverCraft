@@ -8,6 +8,12 @@ local addonTable = {}
 loadfile("ForeverCraft/Locale.lua")("ForeverCraft", addonTable)
 loadfile("ForeverCraft/ClientLocales.lua")("ForeverCraft", addonTable)
 loadfile("ForeverCraft/OfferLocales.lua")("ForeverCraft", addonTable)
+loadfile("ForeverCraft/CraftLocales.lua")("ForeverCraft", addonTable)
+loadfile("ForeverCraft/GearLocales.lua")("ForeverCraft", addonTable)
+loadfile("ForeverCraft/CollectionLocales.lua")("ForeverCraft", addonTable)
+loadfile("ForeverCraft/GuideLocales.lua")("ForeverCraft", addonTable)
+loadfile("ForeverCraft/ForeverDataLocales.lua")("ForeverCraft", addonTable)
+loadfile("ForeverCraft/PlanLocales.lua")("ForeverCraft", addonTable)
 
 local function keySet(dictionary)
     local keys = {}
@@ -24,7 +30,17 @@ table.sort(locales)
 
 local worstMissing = 0
 for _, name in ipairs(locales) do
-    if name ~= "enUS" then
+    if name ~= "enUS" and getmetatable(addonTable.strings[name]) then
+        -- itIT/zhCN: only newer features are translated, the rest falls back to English.
+        local missing = 0
+        for key in pairs(reference) do
+            if key:find("^col") or key:find("^gd") or key:find("^fd") or key == "navCollectionDesc" then
+                if rawget(addonTable.strings[name], key) == nil then missing = missing + 1 end
+            end
+        end
+        print(("%s: partial catalog (English fallback), %d collection keys missing"):format(name, missing))
+        worstMissing = math.max(worstMissing, missing)
+    elseif name ~= "enUS" then
         local keys = keySet(addonTable.strings[name])
         local missing, extra = {}, {}
         for key in pairs(reference) do

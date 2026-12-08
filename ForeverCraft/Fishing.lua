@@ -233,19 +233,15 @@ events:SetScript("OnEvent", function(_, event, slot, _, eventSpell)
     end
 end)
 
-function addon.BuildFishingBindingSettings(card)
-    local assign = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
-    assign:SetSize(244, 24)
-    assign:SetPoint("TOPLEFT", 13, -34)
-    local clear = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
-    clear:SetSize(100, 24)
-    clear:SetPoint("LEFT", assign, "RIGHT", 8, 0)
-    local status = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    status:SetPoint("TOPLEFT", assign, "BOTTOMLEFT", 0, -10)
-    status:SetPoint("RIGHT", card, "RIGHT", -13, 0)
-    status:SetJustifyH("LEFT")
+-- The key binding as a settings row: label "Fish / reel in" on the left, the key (button that records the next key
+-- press) and "Remove" on the right; messages (key in use, failed) appear as the row's hint line. Returns the row;
+-- row.Refresh() updates the texts (called when the language changes or the window opens).
+function addon.BuildFishingBindingSettings(parent)
+    local form = addon.form
+    local assign = addon.ui.button(parent, { kind = "secondary", minWidth = 130 })
+    local clear = addon.ui.button(parent, { kind = "secondary", icon = "Interface/Buttons/UI-GroupLoot-Pass-Up" })
+    local row = form.buttonRow(parent, { assign, clear })
     local recording = false
-
     local function text(key)
         return addon.GetText()[key] or addon.strings.enUS[key]
     end
@@ -253,34 +249,41 @@ function addon.BuildFishingBindingSettings(card)
         local keys = { GetBindingKey(binding) }
         local names = {}
         for index, key in ipairs(keys) do names[index] = GetBindingText(key, "KEY_") end
+        row:SetLabel(text("row_fishingKey"))
         assign:SetText(recording and text("fishingPressKey")
             or (#names > 0 and table.concat(names, " / ") or text("fishingBindKey")))
+        assign:SetSelected(recording)
         clear:SetText(text("fishingClearKey"))
-        clear:SetEnabled(#keys > 0 and not recording and not InCombatLockdown())
-        assign:SetEnabled(not InCombatLockdown())
+        local combat = InCombatLockdown()
+        clear:SetEnabled(#keys > 0 and not recording and not combat)
+        clear:SetDisabledReason(combat and text("reasonCombat") or (#keys == 0 and text("reasonNoKey")) or nil)
+        assign:SetEnabled(not combat)
+        assign:SetDisabledReason(combat and text("reasonCombat") or nil)
+        assign:SetTooltip(text("row_fishingKey"), text("tip_fishingKey"))
+        clear:SetTooltip(text("fishingClearKey"))
     end
     local function stop()
         recording = false
-        card:EnableKeyboard(false)
+        row:EnableKeyboard(false)
         refresh()
     end
     assign:SetScript("OnClick", function()
         if InCombatLockdown() then return end
-        status:SetText("")
+        row:SetHint("")
         if recording then stop(); return end
         recording = true
-        card:SetPropagateKeyboardInput(false)
-        card:EnableKeyboard(true)
+        row:SetPropagateKeyboardInput(false)
+        row:EnableKeyboard(true)
         refresh()
     end)
     clear:SetScript("OnClick", function()
         if InCombatLockdown() then return end
         for _, key in ipairs({ GetBindingKey(binding) }) do SetBinding(key) end
         SaveBindings(GetCurrentBindingSet())
-        status:SetText("")
+        row:SetHint("")
         refresh()
     end)
-    card:SetScript("OnKeyDown", function(_, key)
+    row:SetScript("OnKeyDown", function(_, key)
         if not recording or InCombatLockdown() then return end
         if key == "ESCAPE" then stop(); return end
         if key == "UNKNOWN" or key:find("^[LR]SHIFT$") or key:find("^[LR]CTRL$") or key:find("^[LR]ALT$") then return end
@@ -290,12 +293,12 @@ function addon.BuildFishingBindingSettings(card)
         local action = GetBindingAction(key)
         stop()
         if action and action ~= "" and action ~= binding then
-            status:SetText(text("fishingKeyInUse"):format(GetBindingText(key, "KEY_")))
+            row:SetHint(text("fishingKeyInUse"):format(GetBindingText(key, "KEY_")))
             return
         end
         local previous = { GetBindingKey(binding) }
         if not SetBinding(key, binding) then
-            status:SetText(text("fishingBindFailed"))
+            row:SetHint(text("fishingBindFailed"))
             return
         end
         for _, old in ipairs(previous) do
@@ -304,18 +307,25 @@ function addon.BuildFishingBindingSettings(card)
         SaveBindings(GetCurrentBindingSet())
         refresh()
     end)
-    card:HookScript("OnShow", function()
-        status:SetText("")
+    row:HookScript("OnShow", function()
+        row:SetHint("")
         refresh()
     end)
-    card:HookScript("OnHide", stop)
-    card:RegisterEvent("UPDATE_BINDINGS")
-    card:RegisterEvent("PLAYER_REGEN_DISABLED")
-    card:RegisterEvent("PLAYER_REGEN_ENABLED")
-    card:SetScript("OnEvent", function(_, event)
+    row:HookScript("OnHide", stop)
+    row:RegisterEvent("UPDATE_BINDINGS")
+    row:RegisterEvent("PLAYER_REGEN_DISABLED")
+    row:RegisterEvent("PLAYER_REGEN_ENABLED")
+    row:SetScript("OnEvent", function(_, event)
         if event == "PLAYER_REGEN_DISABLED" then stop() else refresh() end
     end)
+    row.Refresh = refresh
+    row:SetTip(function() return text("row_fishingKey"), text("tip_fishingKey") end)
     refresh()
+    return row
+end
+
+function addon.GetFishingAudioReductionFor(level)
+    return backgroundReduction[level]
 end
 
 local log
@@ -335,14 +345,14 @@ local function buildLog()
     local body = CreateFrame("Frame", nil, panel)
     body:SetAllPoints()
     local close = CreateFrame("Button", nil, body, "UIPanelCloseButton")
-    close:SetSize(22, 22)
+    close:SetSize(addon.ui.theme.header.iconButton, addon.ui.theme.header.iconButton)
     close:SetPoint("TOPRIGHT", -8, -5)
     close:SetScript("OnClick", function() panel:Hide() end)
     addon.AddSettingsGear(panel)
     local gear = panel.ForeverCraftSettingsGear
     gear:ClearAllPoints()
     gear:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 11, 8)
-    gear:SetSize(22, 22)
+    gear:SetSize(addon.ui.theme.header.iconButton, addon.ui.theme.header.iconButton)
     local base = body:CreateTexture(nil, "BACKGROUND", nil, -1)
     base:SetAllPoints()
     base:SetColorTexture(0.09, 0.07, 0.05, 1)
@@ -358,6 +368,12 @@ local function buildLog()
     base:AddMaskTexture(edgeMask)
     background:AddMaskTexture(edgeMask)
     border:AddMaskTexture(edgeMask)
+    -- rod and net (Art/FC_BG_Fishing.tga): one texture, inside the rounded mask, bottom right below the catch list
+    -- (base and veil of the scene join the rounded mask, too)
+    local art = addon.ui.background(body, "fishing", { manual = true, offsetY = 51,
+        onLayer = function(layer) layer:AddMaskTexture(edgeMask) end })
+    if art then art:AddMaskTexture(edgeMask) end
+    panel.art = art
     local function statBox(offset, caption)
         local card = CreateFrame("Frame", nil, body)
         card:SetSize(93, 38)
@@ -441,7 +457,7 @@ local function buildLog()
     details:SetPoint("BOTTOM", body, "BOTTOM", 0, 38)
     details:SetJustifyH("CENTER")
 
-    local reset = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
+    local reset = addon.ui.button(body, {})
     reset:SetSize(126, 22)
     reset:SetPoint("BOTTOMRIGHT", -12, 10)
     reset:SetScript("OnClick", function()
@@ -534,6 +550,10 @@ local function buildLog()
         end
         for i = math.max(1, #items) + 1, #rows do rows[i]:Hide() end
         content:SetHeight(math.max(1, #items) * 20)
+        if panel.art then
+            local height = body:GetHeight() or 0
+            panel.art.Layout(body:GetWidth(), height, { free = height - 141 - 57 - math.max(1, #items) * 20 - 8 })
+        end
     end
     panel:SetScript("OnShow", refreshLog)
     panel:RegisterEvent("SKILL_LINES_CHANGED")
@@ -578,7 +598,7 @@ function addon.RefreshFishingLog()
 end
 
 function addon.AttachFishing(root, page)
-    local toggle = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    local toggle = addon.ui.button(page, {})
     toggle:SetSize(105, 22)
     toggle:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 12, 5)
     fishingToggle = toggle

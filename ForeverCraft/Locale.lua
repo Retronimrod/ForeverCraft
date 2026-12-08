@@ -319,7 +319,7 @@ addon.strings = {
         shopping = "Shopping and farming list", addShopping = "Plan",
         clearShopping = "Clear list",
         emptyShopping = "No materials missing for the recipes on your list.",
-        shoppingTip = "Adds or updates this recipe at the planned quantity.",
+        shoppingTip = "Adds the planned crafts to this recipe's open order. Crafts already made stay counted; a finished order starts again from zero.",
         shoppingChoice = "Only reagents without a choice are included.",
         nothingToAdd = "This recipe has no fixed reagents to add.",
 
@@ -651,7 +651,7 @@ addon.strings = {
         shopping = "Einkaufs- und Farmliste", addShopping = "Planen",
         clearShopping = "Liste leeren",
         emptyShopping = "Für die Rezepte auf deiner Liste fehlen keine Materialien.",
-        shoppingTip = "Übernimmt oder aktualisiert dieses Rezept mit der geplanten Menge.",
+        shoppingTip = "Fügt die geplante Menge zum offenen Auftrag dieses Rezepts hinzu. Bereits Hergestelltes bleibt angerechnet; ein abgeschlossener Auftrag beginnt neu bei null.",
         shoppingChoice = "Berücksichtigt werden feste Reagenzien.",
         nothingToAdd = "Dieses Rezept hat keine festen Reagenzien für die Einkaufsliste.",
 

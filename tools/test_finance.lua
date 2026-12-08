@@ -90,4 +90,19 @@ local income = 0
 for _, bucket in ipairs(series) do income = income + bucket.income end
 check("chart series sums income", income, 740)
 
+-- retention (0.1.184): runs at every loading screen, so it must not rebuild a history that has nothing to drop
+do
+    local now = time()
+    local recent = { { t = now - 86400, a = 1, c = "loot" }, { t = now - 3600, a = 2, c = "loot" } }
+    local probe = { transactions = recent }
+    f.prune(probe, 90)
+    check("prune: nothing expired keeps the very same history table", probe.transactions == recent and #recent == 2, true)
+    local mixed = { transactions = { { t = now - 200 * 86400, a = 1, c = "loot" }, { t = now - 3600, a = 2, c = "loot" } } }
+    f.prune(mixed, 90)
+    check("prune: an expired transaction is still dropped", #mixed.transactions == 1 and mixed.transactions[1].a == 2, true)
+    local empty = { transactions = {} }
+    f.prune(empty, 90)
+    check("prune: an empty history stays empty", #empty.transactions, 0)
+end
+
 print(fails == 0 and "\nALL OK" or ("\n" .. fails .. " FAILURE(S)")); os.exit(fails == 0 and 0 or 1)

@@ -8,7 +8,7 @@ addon.ledger = ledger
 local inventory = addon.inventory
 local SLOT, GAP = 37, 4
 local ALL = "*all"
-local BANK_ICON = "Interface\\Icons\\INV_Box_02"
+local BANK_ICON = addon.ui.ICONS.bank
 local PLAIN = { bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 }
 
 local function text(key)
@@ -282,8 +282,9 @@ function ledger.buildBank(page)
     scroll:SetScrollChild(content)
     addon.HideUnusedScrollbar(scroll)
     local empty = ui.empty(scroll, BANK_ICON)
-    -- Thematic illustration (Art\BankWatermark.tga) once the artwork is part of the addon.
-    local watermark = ui.watermark(main, nil)
+    -- The chest motif (Art/FC_BG_Bank.tga) lives only in the free lower right part of the main area, below the last
+    -- bank tab; it is hidden as soon as the item grid needs that room.
+    local motif = ui.background(main, "bank", { manual = true, offsetY = 24 })
     local slots, sections = {}, {}
 
     local function section(index)
@@ -334,11 +335,11 @@ function ledger.buildBank(page)
         -- Explicit widths from the page (re-anchored frames report stale sizes).
         local mainWidth = page:GetWidth() - ui.SIDEBAR_WIDTH - 8
         local innerWidth = mainWidth - 28
-        if watermark then watermark.Fit(innerWidth, page:GetHeight()) end
         local character = state.selected ~= ALL and characters[state.selected]
         local bank = character and character.bank
         mainTitle:SetText(character and text("bankHeadingOf"):format(character.name or state.selected)
             or text("bankAllCharacters"))
+        if page.pushContext then page.pushContext() end
 
         local y = 38
         local shown = state.selected == ALL and 4 or 3
@@ -414,6 +415,9 @@ function ledger.buildBank(page)
             end
         end
         content:SetSize(width, math.max(1, cy))
+        -- free room below the grid (scroll top y + 6, grid height cy, status line 30 at the bottom)
+        local mainHeight = page:GetHeight()
+        if motif then motif.Layout(mainWidth, mainHeight, { free = mainHeight - 30 - (y + 6 + cy) - 8 }) end
         empty.Set((state.selected ~= ALL and not bank) and text("bankNoData") or nil)
 
         -- Summary tiles.
@@ -444,8 +448,10 @@ function ledger.buildBank(page)
         if newest > 0 then parts[#parts + 1] = text("bankStatusUpdated"):format(date("%d.%m.%Y %H:%M", newest)) end
         if unvalued > 0 then parts[#parts + 1] = "|cffff9933" .. text("bankUnvalued"):format(unvalued) .. "|r" end
         local source = addon.PriceSourceName and addon.PriceSourceName()
-        parts[#parts + 1] = source and text("financeStatusSource"):format(source) or text("financeStatusVendorOnly")
+        parts[#parts + 1] = source and text("financeStatusSource"):format(addon.PriceSourceLabel(source))
+            or text("financeStatusVendorOnly")
         status.Set(parts, text("ledgerBank"))
+        ledger.observe("bank")
     end
 
     search:HookScript("OnTextChanged", refresh)
@@ -458,13 +464,106 @@ function ledger.buildBank(page)
     page:SetScript("OnShow", function() ledger.resetValues(); refresh() end)
     inventory.onChange(refresh)
     page.refresh = refresh
+    -- the grey context band: the selected character and what its bank holds
+    function page.context()
+        local characters = inventory.db().characters
+        local character = state.selected ~= ALL and characters[state.selected]
+        local bank = character and character.bank
+        if character then
+            return { title = text("bankHeadingOf"):format(character.name or state.selected),
+                subtitle = bank and ui.ctx("ctxSlots"):format(bank.slots - bank.free, bank.slots) or nil,
+                info = bank and GetMoneyString(math.floor(bankValueOf(state.selected) + 0.5)) or nil }
+        end
+        local total = 0
+        for _, key in ipairs(inventory.characterKeys()) do total = total + bankValueOf(key) end
+        return { title = text("bankAllCharacters"), info = GetMoneyString(math.floor(total + 0.5)) }
+    end
+    function page.navSave()
+        return { selected = state.selected, category = state.category, quality = state.quality, sort = state.sort },
+            tostring(state.selected)
+    end
+    function page.navLoad(data)
+        for key, value in pairs(data) do state[key] = value end
+        refresh()
+    end
+    function page.navPath(data)
+        local path = { { label = text("ledgerBank"), go = data.selected ~= ALL and function()
+            state.selected = ALL
+            refresh()
+        end or nil } }
+        if data.selected ~= ALL then
+            local character = inventory.db().characters[data.selected]
+            path[2] = { label = character and character.name or tostring(data.selected) }
+        else
+            path[2] = { label = text("bankAllCharacters") }
+        end
+        return path
+    end
 end
 
 -- Ledger window: a standalone ForeverCraft frame with page tabs (Bank; Finances follows).
 local pages = {}
 ledger.pages = pages
+-- Each ledger page (bank, finance) can also be docked as a side tab; key -> {tab, panel}.
+local dockedPages = {}
+
+-- The page frame that currently shows an area, and whether it is docked.
+local function visiblePage(key)
+    local docked = dockedPages[key]
+    if docked and docked.panel and docked.panel:IsShown() and docked.panel:IsVisible() then
+        return docked.panel.content, true
+    end
+    local frame = ledger.frame
+    if frame and frame:IsShown() and ledger.selected and pages[ledger.selected].key == key then
+        return frame.pages[ledger.selected], false
+    end
+end
+
+local function observe(key)
+    if addon.nav then addon.nav.observe(key) end
+end
+ledger.observe = observe
+
+-- History: a page describes itself with navSave() -> data, identity; navLoad(data) and
+-- navPath(data) restore and name that view.
+local function register(key)
+    if not addon.nav then return end
+    local seen
+    addon.nav.register(key, {
+        capture = function()
+            local page, docked = visiblePage(key)
+            if not page or not page.navSave then return end
+            seen = page
+            local data, identity = page.navSave()
+            return { key = key .. ":" .. identity, docked = docked, data = data }
+        end,
+        restore = function(state)
+            if InCombatLockdown() then return false end
+            local docked = dockedPages[key]
+            if state.docked and docked and docked.root:IsShown() then docked.open()
+            else ledger.show(key) end
+            local page = visiblePage(key)
+            if not page then return false end
+            if page.navLoad then page.navLoad(state.data) end
+            return true
+        end,
+        path = function(state)
+            local page = visiblePage(key) or seen
+            return page and page.navPath and page.navPath(state.data) or {}
+        end,
+    })
+end
+
 function ledger.addPage(key, label, build, icon)
     pages[#pages + 1] = { key = key, label = label, build = build, icon = icon }
+    register(key)
+end
+
+function addon.IsLedgerDocked()
+    for _, entry in pairs(dockedPages) do
+        if entry.panel and entry.panel:IsShown() then return true end
+    end
+    return false
 end
 
 function ledger.show(key)
@@ -481,7 +580,7 @@ function ledger.show(key)
         frame:RegisterForDrag("LeftButton")
         frame:SetScript("OnDragStart", frame.StartMoving)
         frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-        frame:SetPortraitToAsset("Interface\\AddOns\\ForeverCraft\\Art\\ForeverCraftIcon")
+        addon.ui.brandPortrait(frame)
         addon.AddSettingsGear(frame)
         tinsert(UISpecialFrames, "ForeverCraftLedgerFrame")
         frame.tabs, frame.pages = {}, {}
@@ -501,19 +600,31 @@ function ledger.show(key)
             frame.tabs[i] = tab
         end
         PanelTemplates_SetNumTabs(frame, #pages)
+        frame:HookScript("OnHide", function()
+            for _, entry in ipairs(pages) do observe(entry.key) end
+        end)
+        if addon.nav then
+            addon.nav.attach(frame, nil, function(area, state)
+                return (area == "bank" or area == "finance" or area == "collection") and not state.docked
+            end)
+        end
     end
     local selected = 1
     for i, entry in ipairs(pages) do if entry.key == key then selected = i end end
+    ledger.selected = selected
     PanelTemplates_SetTab(frame, selected)
-    for i, page in ipairs(frame.pages) do page:SetShown(i == selected) end
+    for i, page in ipairs(frame.pages) do
+        page:SetShown(i == selected)
+        -- on-demand pages are last, so a hidden tab leaves no gap
+        if pages[i].onDemand then frame.tabs[i]:SetShown(i == selected) end
+    end
     frame:SetTitle(addon.HeaderTitle(text(pages[selected].label)))
     frame:Show()
+    observe(pages[selected].key)
 end
 
 -- Bank as a side tab of the professions window, docked over its content like the
 -- shopping list and disenchant pages.
--- Each ledger page (bank, finance) can also be docked as a side tab; key -> {tab, panel}.
-local dockedPages = {}
 function addon.CloseBank()
     for _, entry in pairs(dockedPages) do
         if entry.panel and entry.panel:IsShown() then entry.panel:Hide() end
@@ -532,24 +643,22 @@ local function buildDocked(root, nativeHeader, page, tab)
     panel:EnableMouse(true)
     panel:Hide()
 
-    local headerArt = CreateFrame("Frame", nil, root)
-    headerArt:SetPoint("TOPLEFT", root, "TOPLEFT", 6, -21)
-    headerArt:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -6, 6)
-    headerArt:SetFrameLevel(root:GetFrameLevel() + 2)
-    headerArt:SetClipsChildren(true)
-    headerArt:Hide()
-    local canvas = CreateFrame("Frame", nil, headerArt)
-    canvas:SetPoint("TOPLEFT")
-    canvas:SetPoint("TOPRIGHT")
-    canvas:SetHeight(nativeHeader and nativeHeader:GetHeight() or root:GetHeight())
-    local art = canvas:CreateTexture(nil, "BACKGROUND")
-    art:SetAtlas(nativeHeader and nativeHeader:GetAtlas() or "Profession-Background-Template2")
-    art:SetAllPoints()
+    local band = addon.ui.contextBand(root, nativeHeader)
+    local headerArt = band.art
 
     local content = CreateFrame("Frame", nil, panel)
     content:SetPoint("TOPLEFT", 7, -3)
     content:SetPoint("BOTTOMRIGHT", -4, 5)
+    -- a page describes its context (character, period, holdings) with content.context() -> { title, subtitle, info };
+    -- it calls content.pushContext() when that changes
+    function content.pushContext()
+        if page.compact or not content.context then return end
+        local spec = content.context() or {}
+        spec.icon = spec.icon or page.icon
+        band.Set(spec)
+    end
     page.build(content)
+    panel.content = content
 
     local title = root.TitleContainer and root.TitleContainer.TitleText
     local pageTitle
@@ -562,7 +671,9 @@ local function buildDocked(root, nativeHeader, page, tab)
     end
     local pageAlphas, titleAlpha, nativePortrait, activePortrait, previousTab = {}, nil, nil, nil, nil
     panel:SetScript("OnShow", function()
+        observe(page.key)
         headerArt:SetShown(not page.compact)
+        content.pushContext()
         for _, nativePage in ipairs(root.Pages or {}) do
             pageAlphas[nativePage] = nativePage:GetAlpha()
             nativePage:SetAlpha(0)
@@ -577,7 +688,7 @@ local function buildDocked(root, nativeHeader, page, tab)
         local portrait = root.PortraitContainer and root.PortraitContainer.portrait
         if portrait then
             nativePortrait = portrait:GetTexture()
-            root:SetPortraitToAsset(page.icon)
+            addon.ui.applyLogo(root)
             activePortrait = portrait:GetTexture()
         end
         for _, nativeTab in ipairs({ root.ProfessionsOverviewTab, unpack(root.rightProfessionTabs or {}) }) do
@@ -590,6 +701,8 @@ local function buildDocked(root, nativeHeader, page, tab)
         tab.SelectedTexture:Show()
     end)
     panel:SetScript("OnHide", function()
+        observe(page.key)
+        observe("native")
         headerArt:Hide()
         for nativePage, alpha in pairs(pageAlphas) do nativePage:SetAlpha(alpha) end
         wipe(pageAlphas)
@@ -616,8 +729,15 @@ function ledger.attach(root, closeOthers, nativeHeader, key)
     local page
     for _, entry in ipairs(ledger.pages) do if entry.key == key then page = entry end end
     local tab = CreateFrame("Frame", nil, root, "LargeSideTabButtonTemplate")
-    local entry = { tab = tab }
+    local entry = { tab = tab, root = root }
     dockedPages[key] = entry
+    function entry.open()
+        if entry.panel and entry.panel:IsShown() then return end
+        addon.CloseBank()
+        closeOthers()
+        entry.panel = entry.panel or buildDocked(root, nativeHeader, page, tab)
+        entry.panel:Show()
+    end
     tab.fillToInterior = true
     tab:SetFrameStrata("DIALOG")
     tab.Icon:SetTexture(page.icon)
@@ -631,10 +751,7 @@ function ledger.attach(root, closeOthers, nativeHeader, key)
     click:SetScript("OnClick", function()
         if InCombatLockdown() then return end
         if entry.panel and entry.panel:IsShown() then entry.panel:Hide(); return end
-        addon.CloseBank()
-        closeOthers()
-        entry.panel = entry.panel or buildDocked(root, nativeHeader, page, tab)
-        entry.panel:Show()
+        entry.open()
     end)
     root:HookScript("OnHide", addon.CloseBank)
     return tab

@@ -95,6 +95,13 @@ for _, file in ipairs({ "Locale.lua", "ClientLocales.lua", "Offers.lua", "OfferL
 end
 addon.ui = { colors = { gold = { 1, 1, 1 }, lightGold = { 1, 1, 1 }, green = { 0, 1, 0 }, red = { 1, 0, 0 },
     grey = { .5, .5, .5 }, orange = { 1, .5, 0 } },
+    background = function() return nil end, ICONS = { offers = "x" },
+    applyFont = function(font) return font end,
+    largeButton = function(parent)
+        local b = CreateFrame("Button", nil, parent)
+        b.icon, b.title, b.sub = CreateFrame("Frame"), CreateFrame("Frame"), CreateFrame("Frame")
+        return b
+    end, theme = { button = { large = 50 }, icon = { action = 32 }, gap = { icon = 8, control = 6, panel = 8, action = 10 }, panel = { pad = 12 } },  brandPortrait = function() end,
     panel = function(parent) return CreateFrame("Frame", nil, parent) end,
     heading = function() return CreateFrame("FontString") end, text = function() return CreateFrame("FontString") end,
     contextMenu = function(_, entries) menu = entries end }
@@ -106,6 +113,7 @@ end }
 addon.languageNames = { deDE = "Deutsch", enUS = "English" }
 -- Item status: bag tradeable, cloak bound on pickup.
 addon.offers = nil
+addon.ui.button = function(parent) return CreateFrame("Button", nil, parent, "UIPanelButtonTemplate") end
 assert(loadfile("ForeverCraft/Offers.lua"))("ForeverCraft", addon)
 local offers = addon.offers
 offers.itemStatus = function(id) return id == 14046 and "TRADEABLE" or "NON_TRADEABLE" end
@@ -289,6 +297,10 @@ local ok, err = pcall(function()
     StaticPopupDialogs.FOREVERCRAFT_OFFER_PROFILE_NAME.OnAccept({ editBox = { GetText = function() return "Schneider" end } })
     check("profile created and active", ForeverCraftOffers.active == "Schneider")
     runTimers()
+    -- both large offer buttons come from the central component (geometry is tested with the real UIKit)
+    local source = assert(io.open("ForeverCraft/OfferUI.lua")):read("*a")
+    check("large actions: OfferUI builds them with ui.largeButton only", source:find("ui.largeButton(parent)", 1, true) ~= nil
+        and not source:find('"UIPanelButtonTemplate"', 1, true) and not source:find("primary and 5[0-9]"))
 end)
 if not ok then
     failures = failures + 1

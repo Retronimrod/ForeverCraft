@@ -31,22 +31,41 @@ local function getLiveTiers(recipeID)
     return liveTiers[recipeID]
 end
 
+-- Tier sets in order of preference: ForeverData first if its row is at least as well founded
+-- as the bundled tiers, then the bundled ones, then the optional library.
+local function candidates(recipeID)
+    local data = addon.foreverData
+    local row = data and recipeID and data.recipe(recipeID)
+    local observed = row and row.yellow and row.green and row.gray and { row.yellow, row.green, row.gray } or false
+    local bundled = addon.skillThresholdData[recipeID] or false
+    local external = recipeID and getLiveTiers(recipeID) or false
+    local build = addon.recipeSnapshot and tonumber(addon.recipeSnapshot.build:match("(%d+)$"))
+    if observed and data.leads(row, build) then
+        return { observed, "foreverdata" }, { bundled, "snapshot" }, { external, "library" }
+    elseif observed and row.status ~= "stale" then
+        return { bundled, "snapshot" }, { observed, "foreverdata" }, { external, "library" }
+    end
+    return { bundled, "snapshot" }, { external, "library" }, { observed, "foreverdata" }
+end
+
+-- yellow, green, gray, green is approximate, source. A grey value of the client is binding.
 function addon.GetSkillThresholds(recipe)
     local gray = recipe.maxTrivialLevel
     if type(gray) ~= "number" or gray <= 0 then gray = nil end
-    local tiers = getLiveTiers(recipe.recipeID)
-    if not tiers or (gray and tiers[3] ~= gray) then
-        tiers = addon.skillThresholdData[recipe.recipeID]
-    end
-    local yellow, green, approximate
-    if tiers and (not gray or tiers[3] == gray) then
-        yellow, green, gray = tiers[1], tiers[2], tiers[3]
-        approximate = green ~= yellow and green ~= gray
+    local yellow, green, approximate, source
+    local first, second, third = candidates(recipe.recipeID)
+    for _, candidate in ipairs({ first, second, third }) do
+        local tiers = candidate[1]
+        if tiers and (not gray or tiers[3] == gray) then
+            yellow, green, gray, source = tiers[1], tiers[2], tiers[3], candidate[2]
+            approximate = green ~= yellow and green ~= gray
+            break
+        end
     end
     if not yellow or not green or not gray or yellow < 1 or green < yellow or gray < green then
         return nil, nil, gray
     end
-    return yellow, green, gray, approximate
+    return yellow, green, gray, approximate, source
 end
 
 function addon.GetSkillBarBounds(yellow, green, gray)

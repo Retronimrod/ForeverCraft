@@ -145,7 +145,9 @@ local function addEconomyLines(tooltip, itemLink)
     end
 
     if setting("economyShowSource") and evaluation.auctionSource then
-        tooltip:AddLine(text("economySource"):format(evaluation.auctionSource), 0.55, 0.55, 0.55)
+        local label = addon.prices and addon.prices.describe(evaluation.auctionInfo)
+            or addon.PriceSourceLabel(evaluation.auctionSource)
+        tooltip:AddLine(text("economySource"):format(label), 0.55, 0.55, 0.55)
     end
 end
 

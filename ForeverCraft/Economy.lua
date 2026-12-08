@@ -41,6 +41,17 @@ function addon.RecordDisenchantResult(sourceItemID, lootItems)
         ForeverCraftDisenchantLog[sourceItemID] = entry
     end
     entry.count = entry.count + 1
+    -- how often each material appeared, counted from version 0.1.175 on: only these samples carry a frequency
+    entry.hitSamples = (entry.hitSamples or 0) + 1
+    entry.hits = entry.hits or {}
+    for lootItemID, quantity in pairs(lootItems) do
+        if type(lootItemID) == "number" and type(quantity) == "number" and quantity > 0 then
+            entry.hits[lootItemID] = (entry.hits[lootItemID] or 0) + 1
+        end
+    end
+    -- the lowest enchanting skill this item was really disenchanted with
+    local skill = addon.EnchantingSkill()
+    if skill and (not entry.minSkill or skill < entry.minSkill) then entry.minSkill = skill end
     for lootItemID, quantity in pairs(lootItems) do
         if type(lootItemID) == "number" and type(quantity) == "number" and quantity > 0 then
             entry.materials[lootItemID] = (entry.materials[lootItemID] or 0) + quantity
@@ -79,6 +90,56 @@ end
 
 function addon.GetDisenchantMinimumSample()
     return MIN_EMPIRICAL_SAMPLE
+end
+
+-- What disenchanting an item can bring. -> { source = "auctionator"|"own", sample, list = { { itemID, chance (percent
+-- or nil), min, max, expected (pieces per disenchant) } } } or nil. Auctionator's table lists fixed amounts with a
+-- probability each; it ships with Auctionator and is not confirmed for WoW Forever. The own log knows averages and,
+-- for newer entries, how often a material appeared - never a range.
+function addon.GetDisenchantMaterials(itemLink)
+    if not itemLink then return nil end
+    local itemID = C_Item.GetItemInfoInstant(itemLink)
+    local constants = Auctionator and Auctionator.Constants
+    local probabilities = constants and constants.DisenchantingProbability
+    local levelOf = C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo
+    if probabilities and levelOf then
+        local info = { C_Item.GetItemInfo(itemLink) }
+        local level = levelOf(itemLink)
+        local rows = info[12] and probabilities[info[12]] and probabilities[info[12]][info[3]]
+        for _, row in pairs(level and rows or {}) do
+            if level >= row[1] and level <= row[2] then
+                local list, byID = {}, {}
+                for x = 3, #row, 3 do
+                    local chance, amount, material = row[x], row[x + 1], row[x + 2]
+                    if type(chance) == "number" and chance > 0 and type(amount) == "number" and material then
+                        local entry = byID[material]
+                        if not entry then
+                            entry = { itemID = material, chance = 0, min = amount, max = amount, expected = 0 }
+                            byID[material], list[#list + 1] = entry, entry
+                        end
+                        entry.chance, entry.expected = entry.chance + chance, entry.expected + chance * amount / 100
+                        entry.min, entry.max = math.min(entry.min, amount), math.max(entry.max, amount)
+                    end
+                end
+                if #list == 0 then return nil end
+                table.sort(list, function(a, b)
+                    if a.chance ~= b.chance then return a.chance > b.chance end
+                    return a.itemID < b.itemID
+                end)
+                return { source = "auctionator", list = list }
+            end
+        end
+    end
+    local entry = itemID and ForeverCraftDisenchantLog and ForeverCraftDisenchantLog[itemID]
+    if not entry or (entry.count or 0) <= 0 then return nil end
+    local list = {}
+    for material, total in pairs(entry.materials) do
+        local samples = entry.hitSamples or 0
+        list[#list + 1] = { itemID = material, expected = total / entry.count,
+            chance = samples >= MIN_EMPIRICAL_SAMPLE and (entry.hits[material] or 0) * 100 / samples or nil }
+    end
+    table.sort(list, function(a, b) return a.itemID < b.itemID end)
+    return { source = "own", sample = entry.count, list = list }
 end
 
 -- Builds the sell-option comparison. Each of vendor/auction/disenchant is either nil
@@ -153,10 +214,123 @@ end
 -- Days since this item was last seen on the auction house (Auctionator's own age
 -- tracking), or nil if unknown/not installed. Never guessed.
 function addon.GetAuctionAge(itemID)
+    local own = addon.prices and addon.prices.lookup(itemID)
+    if own and own.source == "ForeverCraft" and own.age then return own.age / 86400 end
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if not api or not api.GetAuctionAgeByItemID or not itemID then return nil end
     local ok, age = pcall(api.GetAuctionAgeByItemID, "ForeverCraft", itemID)
     if ok and type(age) == "number" then return age end
+end
+
+-- Price freshness -------------------------------------------------------------------------
+-- Auctionator reports the age of a price in days only. The time of day is known for the
+-- prices that were written while ForeverCraft was running.
+addon.PRICE_FRESH_SECONDS = 3600
+local PRICE_MEMORY = 86400
+local priceListeners = {}
+
+function addon.OnPriceSeen(callback) priceListeners[#priceListeners + 1] = callback end
+
+function addon.RecordPriceSeen(key)
+    local id = tonumber(key) or type(key) == "string" and tonumber(key:match("^g:(%d+)"))
+    if not id or not ForeverCraftDB then return end
+    ForeverCraftDB.priceSeen = ForeverCraftDB.priceSeen or {}
+    ForeverCraftDB.priceSeen[id] = time()
+    for _, callback in ipairs(priceListeners) do callback(id) end
+end
+
+-- "current" (at most 60 minutes), "stale" (older) or "unknown" (no time known).
+function addon.PriceState(itemID)
+    local seen = ForeverCraftDB and ForeverCraftDB.priceSeen and ForeverCraftDB.priceSeen[itemID]
+    if seen then
+        local seconds = time() - seen
+        return seconds <= addon.PRICE_FRESH_SECONDS and "current" or "stale", seconds
+    end
+    -- the own scan knows the time of day of its prices
+    local info = addon.prices and addon.prices.lookup(itemID)
+    if info and info.source == "ForeverCraft" and info.age then
+        return info.age <= addon.PRICE_FRESH_SECONDS and "current" or "stale", info.age
+    end
+    local days = addon.GetAuctionAge and addon.GetAuctionAge(itemID)
+    if days and days >= 1 then return "stale", days * 86400 end
+    return "unknown"
+end
+
+local function watchPrices()
+    local database = Auctionator and Auctionator.Database
+    if not (database and database.SetPrice and hooksecurefunc) then return false end
+    hooksecurefunc(database, "SetPrice", function(_, key) addon.RecordPriceSeen(key) end)
+    return true
+end
+
+if CreateFrame then
+    local events = CreateFrame("Frame")
+    events:RegisterEvent("PLAYER_LOGIN")
+    events:SetScript("OnEvent", function()
+        local seen = ForeverCraftDB and ForeverCraftDB.priceSeen
+        for id, at in pairs(seen or {}) do
+            if time() - at > PRICE_MEMORY then seen[id] = nil end
+        end
+        if not watchPrices() and C_Timer then C_Timer.After(5, watchPrices) end
+    end)
+end
+
+-- Disenchanting by the logged-in character ------------------------------------------------
+
+function addon.EnchantingSkill()
+    if not GetProfessions then return end
+    for _, slot in pairs({ GetProfessions() }) do
+        local _, _, skill, _, _, _, id = GetProfessionInfo(slot)
+        if id == 333 then return skill end
+    end
+end
+
+local function asPattern(format_)
+    local pattern = format_:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0")
+    pattern = pattern:gsub("%%%d?%$?s", ".-"):gsub("%%%d?%$?d", "(%%d+)")
+    return pattern
+end
+
+-- Whether the character's skill is enough: "met", "low", "no" (not disenchantable) or
+-- "unknown". Only the client's own item tooltip or an own successful disenchant counts.
+function addon.DisenchantSkillState(itemID, bag, slot)
+    local skill = addon.EnchantingSkill()
+    if not skill then return "unknown" end
+    -- the tooltip of the very copy in the bag, else the one of the item
+    local ok, data = false, nil
+    if bag and C_TooltipInfo and C_TooltipInfo.GetBagItem then ok, data = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+    elseif C_TooltipInfo and C_TooltipInfo.GetItemByID then ok, data = pcall(C_TooltipInfo.GetItemByID, itemID) end
+    for _, line in ipairs(ok and data and data.lines or {}) do
+        local value = line.leftText
+        if type(value) == "string" and not (issecretvalue and issecretvalue(value)) then
+            if ITEM_DISENCHANT_NOT_DISENCHANTABLE and value == ITEM_DISENCHANT_NOT_DISENCHANTABLE then return "no" end
+            if ITEM_DISENCHANT_ANY_SKILL and value == ITEM_DISENCHANT_ANY_SKILL then return "met" end
+            local needed = ITEM_DISENCHANT_MIN_SKILL and tonumber(value:match(asPattern(ITEM_DISENCHANT_MIN_SKILL)))
+            if needed then return skill >= needed and "met" or "low", needed end
+        end
+    end
+    local entry = ForeverCraftDisenchantLog and ForeverCraftDisenchantLog[itemID]
+    if entry and entry.minSkill and skill >= entry.minSkill then return "met", entry.minSkill end
+    return "unknown"
+end
+
+-- Net auction value of the materials one item is expected to give, for this character.
+-- -> copper, or nil and why: "noEnchanting", "notDisenchantable", "skillLow",
+-- "skillUnknown", "priceUnknown".
+function addon.CharacterDisenchantValue(itemID)
+    if not addon.EnchantingSkill() then return nil, "noEnchanting" end
+    local info = { C_Item.GetItemInfo(itemID) }
+    local link = info[2]
+    if not link then return nil, "priceUnknown" end
+    local ok, value = pcall(addon.GetDisenchantValue, link, info)
+    if not ok then return nil, "priceUnknown" end
+    if not value or value.canDisenchant == false then return nil, "notDisenchantable" end
+    local state = addon.DisenchantSkillState(itemID)
+    if state == "no" then return nil, "notDisenchantable" end
+    if state == "low" then return nil, "skillLow" end
+    if state ~= "met" then return nil, "skillUnknown" end
+    if not value.gross or value.confident == false then return nil, "priceUnknown" end
+    return addon.NetAuctionValue(value.gross)
 end
 
 -- Sort/filter modes for the disenchant panel's bag list (Disenchant.lua), cycled through
@@ -236,9 +410,9 @@ function addon.EvaluateItem(itemLink, stackCount)
     local itemID = C_Item.GetItemInfoInstant(itemLink)
 
     local vendorGross = addon.GetVendorValue(itemLink, stackCount)
-    local auctionGross, auctionSource, auctionAge
+    local auctionGross, auctionSource, auctionAge, auctionInfo
     if tradeable and itemID then
-        auctionGross, auctionSource = addon.GetMarketEstimate(itemID, stackCount)
+        auctionGross, auctionSource, auctionInfo = addon.GetMarketEstimate(itemID, stackCount)
         auctionAge = addon.GetAuctionAge(itemID)
     end
     local auctionNet = addon.NetAuctionValue(auctionGross)
@@ -263,6 +437,7 @@ function addon.EvaluateItem(itemLink, stackCount)
         auctionGross = auctionGross,
         auctionNet = auctionNet,
         auctionSource = auctionSource,
+        auctionInfo = auctionInfo,
         auctionAge = auctionAge,
         disenchant = disenchant,
         disenchantNet = disenchantNet,

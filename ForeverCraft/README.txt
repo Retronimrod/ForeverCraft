@@ -1,4 +1,4 @@
-ForeverCraft 0.1.136 – WoW Forever
+ForeverCraft 0.1.216 – WoW Forever
 
 Installation
 Den Ordner ForeverCraft aus der ZIP in Interface/AddOns deiner
@@ -42,7 +42,8 @@ Suche und Filter das Zwischenrezept ausblenden.
 
 Einkaufsliste
 Über „Planen“ übernimmst du das Rezept mit der geplanten Menge.
-Erneutes Hinzufügen aktualisiert die Menge für dieses Rezept. Die Liste
+Erneutes Planen addiert die Menge zum offenen Auftrag dieses Rezepts;
+ein bereits abgeschlossener Auftrag beginnt wieder bei null. Die Liste
 summiert feste Reagenzien über alle Rezepte, zieht den Taschenbestand ab
 und aktualisiert sich, wenn du Material bekommst. Sie wird pro Charakter
 gespeichert. Mit /fclist kannst du sie jederzeit öffnen.
@@ -62,9 +63,11 @@ Materialnamen in der WoW-Kaufansicht.
 Beim Händler sind fehlende oder ausverkaufte Angebote grau. Der Kaufbutton
 zeigt die Stückzahl für einen Klick. Vorrat, Stapel, Gold und Fehlmenge
 begrenzen die Stückzahl. Angebote mit Sonderwährung bleiben deaktiviert.
-Erfolgreiche Herstellungen ziehen den Materialbedarf für jeweils einen
-Herstellungsvorgang vom passenden Rezeptplan ab. Bei abgebrochenen
-Herstellungen bleibt der Plan bestehen.
+Jede vom Spiel bestätigte erfolgreiche Herstellung (ein Herstellungsvorgang,
+unabhängig von der Zahl erzeugter Gegenstände) zieht genau einen Vorgang vom
+passenden Rezeptplan ab – auch wenn du das Rezept direkt im Berufsfenster
+herstellst. Klicks, begonnene, abgebrochene oder fehlgeschlagene Herstellungen
+ändern den Plan nie.
 Die Skill-Skala enthält 2.516 Rezeptdatensätze für WoW Forever aus
 LibProfessionDB 1.10.1. Lizenz: siehe LibProfessionDB-LICENSE.txt.
 Ist LibProfessionDB separat installiert und aktiv, verwendet ForeverCraft
@@ -74,9 +77,48 @@ Die Grün-Grenze kann ein Richtwert sein (~). Bei unbekannten Rezepten
 oder abweichender Grau-Grenze nutzt ForeverCraft nur die Grenze des Clients.
 
 Geplante Aufträge und fehlende Zutaten stehen im selben Fenster.
-Zielmengen lassen sich speichern und Aufträge entfernen. Um bei einem
-Altauftrag die Zielmenge zu bearbeiten, plane das Rezept mit der noch
-offenen Menge erneut.
+Jeder Auftrag zeigt „Noch offen“ und wie viele Herstellungen das Material in
+den Taschen erlaubt (Schätzung; Bankmaterial separat). Das Mengenfeld setzt
+die offene Menge; Aufträge lassen sich entfernen. Um bei einem Altauftrag die
+Zielmenge zu bearbeiten, plane das Rezept mit der noch offenen Menge erneut.
+
+Herstellen aus der Planungsliste
+„Herstellen…“ öffnet bei Bedarf den passenden Beruf (ein Klick, weil das
+Öffnen eines Berufs eine geschützte Aktion ist) und wählt das Rezept aus.
+Über dem Herstellen-Button des Berufsfensters erscheint dann der Auftrag mit
+offener und tatsächlich herstellbarer Menge (laut Berufsfenster, inklusive
+Werkzeugen, Voraussetzungen und Abklingzeiten). Wähle die Menge mit [−] [+]
+und klicke „1 herstellen“ oder „N herstellen“ – die Herstellung selbst läuft
+über den Herstellen-Button des Spiels. Mehr als noch geplant ist, wird nie
+gestartet. Unterbrechungen (Bewegen, Abbrechen, fehlendes Material, Kampf)
+lassen die offene Menge unverändert. Verzauberungen werden nur vorbereitet:
+Ziel und Bestätigung erfolgen über die Schaltfläche des Spiels.
+Ein Fortschrittsfenster zeigt den aktuellen Vorgang, die gestartete Serie und
+den gesamten Auftrag. Restzeiten sind Schätzungen.
+Unter Einstellungen > Allgemein > Crafting-Diagnose lässt sich ein
+Crafting-Protokoll aufzeichnen (standardmäßig aus) und zum Kopieren anzeigen.
+
+Ausrüstungsverbesserungen
+Die Schaltfläche „Nur Verbesserungen“ (goldener Pfeil) neben dem Filter der
+Rezeptliste zeigt nur erlernte Rezepte, deren Ergebnis du jetzt tragen kannst
+(Stufe, Klasse, Rüstungs- und Waffenfertigkeit und weitere rote
+Voraussetzungen im Tooltip) und das besser ist als dein getragener
+Gegenstand. Materialien spielen keine Rolle; beim Aufheben gebundene
+Gegenstände zählen mit. Suche und Filter des Berufsfensters bleiben aktiv,
+leere Kategorien werden ausgeblendet. Ringe, Schmuckstücke und Waffen werden
+mit beiden Plätzen verglichen, ein Zweihänder mit Haupt- und Nebenhand; ein
+leerer Platz gilt als Verbesserung. Auch ohne Filter markiert ein kleiner
+goldener Pfeil Verbesserungen vor dem Rezeptnamen (abschaltbar). Der Tooltip
+des hergestellten Gegenstands zeigt den Vergleich mit Attributen, Punkten und
+Empfehlung. Gegenstände mit nicht bewertbaren Spezialeffekten (Benutzen,
+Trefferchance, Setbonus) gelten nie als eindeutige Verbesserung, und noch
+nicht geladene Gegenstände werden erst nach dem Laden bewertet.
+Unter Einstellungen > Ausrüstung: Rolle (automatisch aus den Talentpunkten
+oder Tank, Heiler, Nahkampf-, Fernkampf-, Zauber-DD), Bewertung nach
+Attributgewichtung oder Gegenstandsstufe, Standard- oder eigene Gewichtung
+und eine optionale Mindestverbesserung (pro Charakter gespeichert). Die
+Standardgewichtungen sind Empfehlungen, keine geprüften WoW-Forever-Werte;
+Waffengeschwindigkeit und Verzauberungen werden nicht bewertet.
 
 Handwerkslog und Angeln
 In der Berufsübersicht stehen die Herstellungen und Skillzuwächse der
@@ -87,11 +129,14 @@ Weitere Angaben und der Changelog stehen unter Einstellungen > Informationen.
 
 Entzaubern
 Der Reiter mit dem Entzaubern-Symbol erscheint unter Verzauberkunst, sobald du
-Entzaubern gelernt hast. Der Reiter öffnet eine eigene Seite im Berufsfenster. Klicke einen Gegenstand aus deinen Taschen an, um
-ihn zur Warteschlange hinzuzufügen. Ein zweiter Klick nimmt ihn wieder
-aus der Liste.
-Unter Tastaturbelegung > ForeverCraft kannst du Entzaubern belegen. Bei
-geöffnetem Reiter löst jeder Tastendruck höchstens eine Entzauberung aus.
+Entzaubern gelernt hast. Der Reiter öffnet eine eigene Seite im Berufsfenster.
+Hake Gegenstände aus deinen Taschen an (ein zweiter Klick nimmt sie wieder
+heraus) und drücke dann immer den einen Button unten rechts: jeder Klick
+entzaubert genau einen angehakten Gegenstand, links daneben steht der nächste.
+Es gibt kein Zusatzfenster; Gegenstände, die später in die Taschen kommen,
+gehören nicht zur Auswahl. Unter Tastaturbelegung > ForeverCraft kannst du
+Entzaubern belegen. Bei geöffnetem Reiter löst jeder Tastendruck höchstens eine
+Entzauberung aus. /fcdetime zeigt die gemessenen Zeiten der letzten Entzauberungen.
 Die Taschenliste zeigt zu jedem Gegenstand den Wert seiner besten
 Verkaufsoption. Der Button über der Liste schaltet durch Sortierung nach
 Entzauberungswert oder erwartetem Mehrerlös sowie Filter für „Entzaubern/

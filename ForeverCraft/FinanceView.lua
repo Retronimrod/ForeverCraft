@@ -7,7 +7,7 @@ local _, addon = ...
 local ledger, finance, inventory, ui = addon.ledger, addon.finance, addon.inventory, addon.ui
 local C = ui.colors
 local ALL = "*all"
-local FINANCE_ICON = "Interface\\Icons\\INV_Misc_Coin_02"
+local FINANCE_ICON = addon.ui.ICONS.finance
 local periods = { "24h", "7d", "30d", "month", "lastMonth", "year", "all", "custom" }
 local sections = { "overview", "wealth", "income", "expense", "transactions" }
 local wealthViews = { "money", "bags", "bank", "total" }
@@ -28,9 +28,6 @@ local categoryIcons = {
 }
 -- Neutral coin instead of a red question mark for anything without its own icon.
 local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_Coin_04"
--- Thematic illustration (Art\FinanceWatermark.tga) - set once the artwork is part of the
--- addon; nil shows none.
-local WATERMARK = nil
 
 local function text(key)
     local L = addon.GetText()
@@ -328,12 +325,15 @@ local function lineChart(box)
 end
 
 local function priceSource()
-    local auctionator = Auctionator and Auctionator.API and Auctionator.API.v1
-    local auctioneer = AucAdvanced and AucAdvanced.API
-    if auctionator and auctioneer then
-        return (ForeverCraftDB and ForeverCraftDB.preferAuctionator) and "Auctionator" or "Auctioneer"
+    -- the first enabled source of the player's chain that exists here
+    local prices = addon.prices
+    if not prices then return nil end
+    for _, source in ipairs(prices.order()) do
+        if prices.enabled(source) and prices.available(source)
+            and (source ~= "ForeverCraft" or (prices.market(prices.marketKey()) or {}).full) then
+            return source
+        end
     end
-    return auctionator and "Auctionator" or auctioneer and "Auctioneer" or nil
 end
 addon.PriceSourceName = priceSource
 
@@ -405,7 +405,9 @@ function ledger.buildFinance(page)
     filterLine:SetPoint("TOPLEFT", 12, -42)
     filterLine:SetPoint("TOPRIGHT", -12, -42)
 
-    local watermark = ui.watermark(main, WATERMARK)
+    -- Scales, ledger and coins (Art/FC_BG_Finance.tga): only in free room below the shown section - never under a
+    -- chart, a figure, a table or the character list; hidden when the section fills the area.
+    local motif = ui.background(main, "finance", { manual = true, offsetY = 24 })
     local status = ui.statusBar(main)
     status:SetPoint("BOTTOMLEFT", 12, 8)
     status:SetPoint("BOTTOMRIGHT", -12, 8)
@@ -446,10 +448,10 @@ function ledger.buildFinance(page)
         local row = CreateFrame("Frame", nil, figuresBox)
         row:SetHeight(16)
         row.label = ui.text(row, "GameFontHighlightSmall", "LEFT", C.grey)
-        row.label:SetPoint("LEFT")
+        row.label:SetPoint("TOPLEFT")
+        row.label:SetWordWrap(true)
         row.value = ui.text(row, "GameFontHighlightSmall", "RIGHT")
-        row.value:SetPoint("RIGHT")
-        row.label:SetPoint("RIGHT", row.value, "LEFT", -6, 0)
+        row.value:SetPoint("TOPRIGHT")
         figureRows[i] = row
     end
     for i = 1, 3 do dividers[i] = ui.divider(figuresBox) end
@@ -517,7 +519,7 @@ function ledger.buildFinance(page)
     local filterMenu = ledger.dropdown(txPane, 210, options({ "all", "income", "expense", "other" }, "financeFilter_"),
         function(value) return state.filter == value end, function(value) state.filter = value; refresh() end)
     filterMenu:SetPoint("LEFT", search, "RIGHT", 10, 0)
-    local recategorize = CreateFrame("Button", nil, txPane, "UIPanelButtonTemplate")
+    local recategorize = addon.ui.button(txPane, {})
     recategorize:SetSize(200, 22)
     recategorize:SetPoint("TOPRIGHT", 0, 0)
     local header = CreateFrame("Frame", nil, txPane)
@@ -639,10 +641,14 @@ function ledger.buildFinance(page)
                 end
                 row:SetPoint("TOPLEFT", 12, -fy)
                 row:SetWidth(inner)
-                row.label:SetText(label(figureLabels[i]))
                 row.value:SetText(values[i])
+                row.label:SetText(label(figureLabels[i]))
+                -- a long label wraps onto a second line (the row grows) instead of being cut off
+                row.label:SetWidth(math.max(40, inner - math.ceil(row.value:GetStringWidth() or 0) - 8))
+                local rowHeight = math.max(16, math.ceil(row.label:GetStringHeight() or 0))
+                row:SetHeight(rowHeight)
                 row:Show()
-                fy = fy + 17
+                fy = fy + rowHeight + 1
             else
                 row:Hide()
             end
@@ -890,6 +896,7 @@ function ledger.buildFinance(page)
         dirty = false
         local keys = keysFor(state.selected)
         local period = range(state.period, customRange:GetText())
+        if page.pushContext then page.pushContext() end
         sidebarTitle:SetHeaderText(text("bankCharacters"))
         tabs.Update(state.section)
         periodMenu.Sync()
@@ -944,7 +951,6 @@ function ledger.buildFinance(page)
 
         -- Explicit width from the page (a just re-anchored scroll frame reports a stale size).
         local width = math.max(300, page:GetWidth() - ui.SIDEBAR_WIDTH - 8 - 46 - 4)
-        if watermark then watermark.Fit(width, page:GetHeight() - 30) end
         body:SetWidth(width)
         local figureLabels = { "financeFigureAvgProfit", "financeFigureAvgExpense", "financeFigureLargestIn",
             "financeFigureLargestOut", "financeFigureTopIncome", "financeFigureTopExpense", "financeFigureRichest" }
@@ -955,6 +961,11 @@ function ledger.buildFinance(page)
             bestBagValue = bestBagValue, bestBank = bestBank, bestBankValue = bestBankValue, richest = richest }
         if state.section == "income" or state.section == "expense" then sectionViews.flow(ctx)
         else sectionViews[state.section](ctx) end
+        if motif then
+            local mainHeight = page:GetHeight()
+            motif.Layout(width + 46, mainHeight, { free = mainHeight - 30 - 50 - (body:GetHeight() or mainHeight) - 8 })
+        end
+        if ledger.observe then ledger.observe("finance") end
     end
 
     local previous = finance.onChange
@@ -973,6 +984,45 @@ function ledger.buildFinance(page)
     end)
     page.refresh = refresh
     page.isDirty = function() return dirty end
+    -- the grey context band: the character and the period shown
+    function page.context()
+        local character = state.selected ~= ALL and inventory.db().characters[state.selected]
+        local span = addon.GetText()["financePeriod_" .. tostring(state.period)]
+        if not span then
+            local period = range(state.period, customRange:GetText())
+            span = period and (date("%x", period.from) .. " – " .. date("%x", period.to)) or ""
+        end
+        return { title = character and (character.name or state.selected) or text("bankAllCharacters"),
+            subtitle = span }
+    end
+    local SAVED = { "selected", "section", "view", "filter", "period", "method" }
+    function page.navSave()
+        local data = {}
+        for _, key in ipairs(SAVED) do data[key] = state[key] end
+        return data, tostring(state.selected) .. ":" .. tostring(state.section)
+    end
+    function page.navLoad(data)
+        local method = state.method
+        for _, key in ipairs(SAVED) do state[key] = data[key] end
+        state.transaction = nil
+        if method ~= state.method then finance.resetValues() end
+        refresh()
+    end
+    function page.navPath(data)
+        local path = { { label = text("ledgerFinance"), go = function()
+            state.selected, state.section, state.transaction = ALL, "overview", nil
+            refresh()
+        end } }
+        if data.selected ~= ALL then
+            local character = inventory.db().characters[data.selected]
+            path[#path + 1] = { label = character and character.name or tostring(data.selected), go = function()
+                state.section, state.transaction = "overview", nil
+                refresh()
+            end }
+        end
+        path[#path + 1] = { label = text("financeSection_" .. data.section) }
+        return path
+    end
 end
 
 StaticPopupDialogs["FOREVERCRAFT_CONFIRM_FINANCE_DELETE"] = {

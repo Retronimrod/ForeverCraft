@@ -4,30 +4,68 @@
 ## Category: Professions
 ## IconTexture: Interface\AddOns\ForeverCraft\Art\ForeverCraftIcon
 ## Notes: Wider professions window and a reagent planner for WoW Forever.
-## Version: 0.1.136
-## OptionalDeps: Auc-Advanced, Auctionator, ProfessionDB
+## Version: 0.1.216
+## OptionalDeps: TradeSkillMaster, Auc-Advanced, Auctionator, ProfessionDB, ForeverData
 ## AllowLoadGameType: forever
-## SavedVariables: ForeverCraftDB, ForeverCraftDisenchantLog, ForeverCraftInventory, ForeverCraftFinance
-## SavedVariablesPerCharacter: ForeverCraftShopping, ForeverCraftIntermediateRecipes, ForeverCraftWorkshopLog, ForeverCraftOffers
+## SavedVariables: ForeverCraftDB, ForeverCraftDisenchantLog, ForeverCraftDisenchant, ForeverCraftInventory, ForeverCraftFinance, ForeverCraftPrices
+## SavedVariablesPerCharacter: ForeverCraftShopping, ForeverCraftIntermediateRecipes, ForeverCraftWorkshopLog, ForeverCraftOffers, ForeverCraftGear, ForeverCraftRoutes, ForeverCraftPurchases
 
 Locale.lua
 ClientLocales.lua
+CraftLocales.lua
+GearLocales.lua
+CollectionLocales.lua
+GuideLocales.lua
+PlanLocales.lua
+ForeverDataLocales.lua
+Prices.lua
+SettingsLocales.lua
+Changelog.lua
+DesignLocales.lua
+DesignI18n.lua
 Materials.lua
+PlanRows.lua
+CraftingController.lua
+GearScore.lua
+GearUI.lua
 Economy.lua
 Inventory.lua
 Finance.lua
 SkillThresholdData.lua
+RecipeSnapshot.lua
 SkillScale.lua
 SideShopping.lua
+AuctionScan.lua
+DisenchantLocales.lua
+DisenchantModel.lua
+DisenchantView.lua
 Disenchant.lua
 EconomyTooltip.lua
 UIKit.lua
+SettingsForm.lua
+Navigation.lua
+SettingsUI.lua
+Intro.lua
 Bank.lua
 FinanceView.lua
 Fishing.lua
 WorkshopLog.lua
 ProfessionGuideData.lua
 ProfessionGuide.lua
+ForeverDataBridge.lua
+RecipeBook.lua
+Collection.lua
+CollectionView.lua
+Planner.lua
+GuideModel.lua
+RouteTracker.lua
+BankTake.lua
+NpcNav.lua
+MiniGuide.lua
+PlanTabs.lua
+GuideView.lua
+GuideHome.lua
+Rail.lua
 Offers.lua
 OfferLocales.lua
 OfferUI.lua

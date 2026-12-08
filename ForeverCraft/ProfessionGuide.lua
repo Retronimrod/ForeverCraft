@@ -50,15 +50,15 @@ local function text(parent, font)
     return label
 end
 
-function addon.AttachProfessionGuide(root, page, closeOtherViews)
-    local toggle = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+function addon.AttachProfessionGuide(root, page, closeOtherViews, nativeHeader)
+    local toggle = addon.ui.button(page, {})
     local headerSpace = 76
     toggle:SetSize(70 + headerSpace, 28)
     toggle:SetPoint("RIGHT", root, "TOPRIGHT", -16, -49)
     local icon = toggle:CreateTexture(nil, "OVERLAY")
     icon:SetSize(19, 19)
     icon:SetPoint("LEFT", 8, 0)
-    icon:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
+    icon:SetTexture(addon.ui.ICONS.guides)
     local toggleLabel = toggle:GetFontString()
     toggleLabel:ClearAllPoints()
     toggleLabel:SetPoint("LEFT", icon, "RIGHT", 4, 0)
@@ -69,7 +69,7 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
 
     local bookPage = root.BookPage
     if not bookPage then return end
-    local overviewToggle = CreateFrame("Button", nil, root, "UIPanelButtonTemplate")
+    local overviewToggle = addon.ui.button(root, {})
     overviewToggle:SetSize(134, 21)
     overviewToggle:SetPoint("TOPRIGHT", root, "TOPRIGHT", -66, -3)
     local close = root.CloseButton
@@ -99,16 +99,9 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
     left:SetWidth(213)
     right:SetPoint("TOPLEFT", left, "TOPRIGHT", 7, 0)
     right:SetPoint("BOTTOMRIGHT", -3, 3)
-    local artwork = right:CreateTexture(nil, "BACKGROUND", nil, 1)
-    artwork:SetTexture("Interface\\AddOns\\ForeverCraft\\Art\\WelcomeWorkshop")
-    artwork:SetPoint("BOTTOMRIGHT", -15, 14)
-    artwork:SetVertexColor(0.74, 0.58, 0.44, 0.23)
-    local function sizeArtwork()
-        local width = math.min(480, right:GetWidth() * 0.60, right:GetHeight() * 0.72)
-        artwork:SetSize(math.max(1, width), math.max(1, width))
-    end
-    right:HookScript("OnSizeChanged", sizeArtwork)
-    sizeArtwork()
+    -- the opened profession's own motif (512x512 tile art, by skill line id), bottom right of the text pane, only in
+    -- the room below the text; the navigation list on the left stays plain
+    local guideArt = addon.ui.motif(right, nil, { manual = true, variant = "detail" })
 
     local leftHeading = text(left, "GameFontNormalLarge")
     leftHeading:SetPoint("TOPLEFT", 17, -15)
@@ -161,8 +154,121 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
     local allProfessions = navigationItem(-132)
     local disclosure = text(allProfessions, "GameFontNormal")
     disclosure:SetPoint("RIGHT", -10, 0)
-    local guide, recipeGuide, overviewMode, overviewCard, showAll
-    local expanded, sections, professions = {}, {}, {}
+    local guide, recipeGuide, overviewMode, overviewCard, showAll, filter
+    local expanded = {}
+    local routeView, home, fromHome, openFromHome
+    -- The level route is the guide's main view; the training ranks stay one click away.
+    local routeButton = addon.ui.button(left, {})
+    routeButton:SetPoint("BOTTOMLEFT", 13, 12)
+    routeButton:SetPoint("BOTTOMRIGHT", -13, 12)
+    routeButton:SetHeight(22)
+    local function observe()
+        if addon.nav then
+            addon.nav.observe("guide")
+            addon.nav.observe("native")
+        end
+    end
+    -- The window's own skill bar is hidden as long as the guide is open (the head states the
+    -- skill); everywhere else it stays as it is.
+    local nativeBarAlpha
+    local function hideNativeBar(hide)
+        local bar = page.RankBar
+        if not bar then return end
+        if hide and nativeBarAlpha == nil then
+            nativeBarAlpha = bar:GetAlpha()
+            bar:SetAlpha(0)
+        elseif not hide and nativeBarAlpha ~= nil then
+            bar:SetAlpha(nativeBarAlpha)
+            nativeBarAlpha = nil
+        end
+    end
+    -- The route uses the same header as the other ForeverCraft pages (disenchanting): the
+    -- professions background below the title bar, the window's portrait on top of it.
+    -- (the shared context band's art; the guide's own header controls lie above it)
+    local guideBand = addon.ui.contextBand(root, nativeHeader)
+    local headerArt = guideBand.art
+    -- the window's own page lies behind the header and is faded out meanwhile
+    local pageAlphas
+    local function ownHeader(show)
+        headerArt:SetShown(show)
+        -- the guide's mark and name in the band, like every other ForeverCraft module
+        -- (Set replaces icon, title, subtitle and info together: nothing of the previous view stays behind)
+        if show then
+            local L = addon.GetText()
+            guideBand.Set({ icon = addon.ui.ICONS.guides,
+                title = L.navGuides or addon.strings.enUS.navGuides,
+                subtitle = home and home:IsShown() and home.subtitle and home.subtitle() or nil })
+        end
+        if show and not pageAlphas then
+            pageAlphas = {}
+            for _, nativePage in ipairs(root.Pages or { page }) do
+                if nativePage ~= bookPage then
+                    pageAlphas[nativePage] = nativePage:GetAlpha()
+                    nativePage:SetAlpha(0)
+                end
+            end
+        elseif not show and pageAlphas then
+            for nativePage, alpha in pairs(pageAlphas) do nativePage:SetAlpha(alpha) end
+            pageAlphas = nil
+        end
+    end
+    local function placePanel(route)
+        panel:SetPoint("TOPLEFT", root, "TOPLEFT", 10, route and -72 or overviewMode and -48 or -73)
+    end
+    local function showRoute(show)
+        placePanel(show)
+        if home then home:SetShown(false) end
+        ownHeader(show)
+        -- the route view names its profession, skill and target itself in the band area: the band keeps only its
+        -- background there, so no second icon or title lies under the route's own
+        if show then guideBand.Set({}) end
+        left:SetShown(not show)
+        right:SetShown(not show)
+        if routeView then routeView:SetShown(show) end
+        observe()
+    end
+    -- The start page of the guides: professions, started routes, progress.
+    local function showHome()
+        placePanel(true)
+        left:SetShown(false)
+        right:SetShown(false)
+        if routeView then routeView:SetShown(false) end
+        home = home or addon.BuildGuideHome(panel, function(id) openFromHome(id) end)
+        addon.guideHome = home
+        home:Show()
+        ownHeader(true)
+        home.Refresh()
+        observe()
+    end
+    -- The trainer overview, optionally for one profession rank only.
+    local function showTrainers(professionID, cap)
+        showRoute(false)
+        local wanted = professionID and addon.professionGuides[professionID]
+        filter = nil
+        if wanted then
+            guide, expanded = wanted, { [1] = true }
+            for index, rank in ipairs(wanted.ranks) do
+                if rank.cap == cap then
+                    expanded, filter = { [index] = true }, { guide = wanted, index = index, cap = cap }
+                end
+            end
+        end
+        if addon.RefreshTrainerView then addon.RefreshTrainerView() end
+    end
+    local function buildRoute()
+        if not routeView then
+            routeView = addon.BuildRouteView(panel, showTrainers)
+        end
+        return routeView
+    end
+    local function openRoute()
+        if not addon.BuildRouteView then return end
+        buildRoute()
+        showRoute(true)
+        routeView.Open(not overviewMode and recipeGuide and recipeGuide.id or nil)
+    end
+    routeButton:SetScript("OnClick", openRoute)
+    local sections, professions = {}, {}
     local trainingGuideIDs = {171, 186, 185, 129, 356, 202, 182, 393, 165, 164, 197, 333}
 
     local function trainerDetails(L, rank)
@@ -213,7 +319,9 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
         training.label:SetText(L.training)
         allProfessions:SetShown(not overviewMode)
         allProfessions.label:SetText(L.allProfessions)
-        disclosure:SetText(showAll and "−" or "+")
+        disclosure:SetText(showAll and "-" or "+")
+        routeButton:SetShown(addon.BuildRouteView ~= nil)
+        routeButton:SetText(addon.GetText().gdTitle or addon.strings.enUS.gdTitle)
         rightHeading:SetText((overviewMode or guide ~= recipeGuide)
             and L.guideTitle:format(guide.names[language]) or L.trainers)
         toggle:SetText(overviewMode and L.open or L.back)
@@ -229,10 +337,12 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
             control.selection:SetShown(active)
         end
 
+        if filter and filter.guide ~= guide then filter = nil end
         content:SetWidth(math.max(1, scroll:GetWidth()))
         local y = 0
         for index, section in ipairs(sections) do
             local rank = guide.ranks[index]
+            if filter and index ~= filter.index then rank = nil end
             local heading, details = section.heading, section.details
             local open = rank ~= nil and expanded[index] == true
             heading:SetShown(rank ~= nil)
@@ -243,7 +353,7 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
                     heading:SetHeaderText(title)
                     heading:UpdateCollapsedState(not open)
                 else
-                    heading:SetText(title .. (open and "  −" or "  +"))
+                    heading:SetText(title .. (open and "  -" or "  +"))
                 end
                 heading:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
                 heading:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -y)
@@ -251,16 +361,28 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
                 if open then
                     details:SetPoint("TOPLEFT", content, "TOPLEFT", 8, -y)
                     details:SetPoint("TOPRIGHT", content, "TOPRIGHT", -8, -y)
-                    details:SetText(trainerDetails(L, rank))
+                    if filter and addon.guide then
+                        local own = addon.recipeBook.professionRanks(guide.id, UnitFactionGroup("player"))
+                        local info = addon.guide.rankInfo(guide.id, { cap = rank.cap, rank = own[index] })
+                        details:SetText(table.concat(addon.guide.rankLines(info), "\n"))
+                    else
+                        details:SetText(trainerDetails(L, rank))
+                    end
                     y = y + details:GetStringHeight() + 13
                 end
             end
         end
+        if addon.nav then addon.nav.observe("guide") end
         content:SetHeight(math.max(1, y))
         local scrollBar = scroll.ScrollBar
         if scrollBar then scrollBar:SetShown(y > scroll:GetHeight()) end
         if resetScroll then scroll:SetVerticalScroll(0) end
+        guideArt.Set(not overviewMode and guide.id or nil, "detail")
+        local paneHeight = right:GetHeight() or 0
+        guideArt.Layout(right:GetWidth(), paneHeight, { free = paneHeight - 45 - y - 8 })
     end
+
+    function addon.RefreshTrainerView() refreshDetails(true) end
 
     for index = 1, #labels.enUS.names do
         local template = _G.ProfessionsRecipeListCategoryMixin
@@ -313,6 +435,7 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
         refreshDetails()
     end)
     training:SetScript("OnClick", function()
+        filter = nil
         guide = recipeGuide
         expanded = { [1] = true }
         refreshDetails(true)
@@ -322,8 +445,13 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
     end)
 
     local recipeAlpha, overviewAlpha
+    local updateButtons
     panel:SetScript("OnShow", function()
+        hideNativeBar(true)
+        updateButtons()
+        observe()
         panel:SetPoint("TOPLEFT", root, "TOPLEFT", 10, overviewMode and -48 or -73)
+        ownHeader((routeView ~= nil and routeView:IsShown()) or (home ~= nil and home:IsShown()))
         if overviewMode then
             overviewAlpha = bookPage:GetAlpha()
             bookPage:SetAlpha(0)
@@ -334,6 +462,11 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
         end
     end)
     panel:SetScript("OnHide", function()
+        ownHeader(false)
+        hideNativeBar(false)
+        filter = nil
+        C_Timer.After(0, function() updateButtons() end)
+        observe()
         if overviewAlpha ~= nil then
             bookPage:SetAlpha(overviewAlpha)
             overviewAlpha = nil
@@ -356,6 +489,23 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
         end
     end
 
+    -- While a guide is open the title bar's arrows and path replace these buttons.
+    updateButtons = function()
+        local open = panel:IsShown()
+        toggle:SetShown(activeRecipeGuide ~= nil and not open)
+        -- 0.1.182: no button in the title bar any more; the rail's guide tab opens the start page. Only the
+        -- button on the profession window's overview card remains.
+        overviewToggle:SetShown(bookPage:IsVisible() and not open and overviewCard ~= nil and not overviewMode)
+        if addon.nav then addon.nav.refresh() end
+    end
+
+    function addon.IsGuideOpen() return panel:IsShown() end
+
+    -- Room the title bar path has to leave at the right.
+    function addon.GetTitleBarInset()
+        return 58
+    end
+
     function addon.SetProfessionGuideOverviewCard(card)
         overviewCard = card
         positionOverviewToggle()
@@ -367,12 +517,14 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
 
     function addon.CloseProfessionGuide()
         panel:Hide()
+        if home then home:Hide() end
+        fromHome = nil
         overviewMode = nil
         positionOverviewToggle()
         local L = strings()
         toggle:SetText(L.open)
         overviewToggle:SetText(L.overview)
-        overviewToggle:SetShown(bookPage:IsVisible())
+        updateButtons()
     end
 
     function addon.RefreshProfessionGuide()
@@ -384,8 +536,7 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
             activeRecipeGuide = active
             addon.QueueProfessionLayout()
         end
-        toggle:SetShown(activeRecipeGuide ~= nil)
-        overviewToggle:SetShown(bookPage:IsVisible())
+        updateButtons()
         if overviewMode and not bookPage:IsVisible() then addon.CloseProfessionGuide() end
         if panel:IsShown() then
             refreshDetails()
@@ -406,6 +557,7 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
         expanded = { [1] = true }
         panel:Show()
         refreshDetails(true)
+        openRoute()
     end)
     overviewToggle:SetScript("OnClick", function()
         if panel:IsShown() then addon.CloseProfessionGuide(); return end
@@ -418,7 +570,152 @@ function addon.AttachProfessionGuide(root, page, closeOtherViews)
         expanded = { [1] = true }
         panel:Show()
         refreshDetails(true)
+        openRoute()
     end)
+    -- Opens the guide in a given state: from the history or from a part of the path.
+    local function openGuide(state)
+        if InCombatLockdown() or not root:IsShown() then return false end
+        if addon.intro then addon.intro.maybeOffer() end
+        local wanted = state.profession and addon.professionGuides[state.profession]
+        local own = wanted and activeRecipeGuide == wanted and page:IsVisible()
+        local overview = state.overview or not own or false
+        if panel:IsShown() and (overviewMode or false) ~= overview then addon.CloseProfessionGuide() end
+        fromHome = state.fromHome or state.view == "home" or nil
+        if not panel:IsShown() then
+            closeOtherViews()
+            overviewMode = overview or nil
+            recipeGuide = activeRecipeGuide or wanted or addon.professionGuides[197]
+            showAll = overview
+            guide, expanded = wanted or recipeGuide, { [1] = true }
+            positionOverviewToggle()
+            panel:Show()
+            refreshDetails(true)
+        end
+        if state.view == "home" then
+            showHome()
+        elseif state.view == "training" then
+            showTrainers(state.profession, state.cap)
+        else
+            buildRoute()
+            showRoute(true)
+            routeView.NavLoad(state.profession, state.data)
+        end
+        return true
+    end
+    addon.OpenProfessionGuide = openGuide
+    openFromHome = function(id)
+        openGuide({ profession = id, fromHome = true, data = { profession = id } })
+    end
+    function addon.OpenProfessionOverview() return openGuide({ overview = true }) end
+
+    -- Own tab in the navigation rail: the same guide, opened for the profession that matters.
+    local function wantedProfession()
+        local last = addon.guide and addon.guide.settings().lastProfession
+        local routes = addon.tracker and addon.tracker.db() or {}
+        if last and routes[last] then return last end
+        local active = {}
+        for id in pairs(routes) do active[#active + 1] = id end
+        table.sort(active)
+        if active[1] then return active[1] end
+        return last or activeRecipeGuide and activeRecipeGuide.id
+    end
+    function addon.OpenGuideTab()
+        return openGuide({ profession = wantedProfession(), view = "home" })
+    end
+    if root.ProfessionsOverviewTab and not addon.guideTab then
+        local tab = CreateFrame("Frame", nil, root, "LargeSideTabButtonTemplate")
+        addon.guideTab = tab
+        tab.fillToInterior = true
+        tab:SetFrameStrata("DIALOG")
+        tab.Icon:SetTexture(addon.ui.ICONS.guides)
+        tab.SelectedTexture:Hide()
+        local click = CreateFrame("Button", nil, tab)
+        click:SetAllPoints()
+        click:SetScript("OnClick", function()
+            if InCombatLockdown() then return end
+            if panel:IsShown() and (routeView and routeView:IsShown() or home and home:IsShown()) then
+                addon.CloseProfessionGuide()
+                return
+            end
+            addon.OpenGuideTab()
+        end)
+        click:SetScript("OnEnter", function(self)
+            local L, fallback = addon.GetText(), addon.strings.enUS
+            addon.ui.navTooltip(self, L.navGuides or fallback.navGuides, L.navGuidesDesc or fallback.navGuidesDesc,
+                nil, nil, addon.rail and addon.rail.status("guide"))
+        end)
+        click:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        local unchecked
+        panel:HookScript("OnShow", function()
+            tab.SelectedTexture:Show()
+            for _, nativeTab in ipairs({ root.ProfessionsOverviewTab, unpack(root.rightProfessionTabs or {}) }) do
+                if nativeTab:GetID() == root.selectedGamepadTabID then
+                    unchecked = nativeTab
+                    nativeTab:SetChecked(false)
+                    break
+                end
+            end
+        end)
+        panel:HookScript("OnHide", function()
+            tab.SelectedTexture:Hide()
+            if unchecked and unchecked:GetID() == root.selectedGamepadTabID then unchecked:SetChecked(true) end
+            unchecked = nil
+        end)
+    end
+
+    if addon.nav then
+        addon.nav.register("guide", {
+            capture = function()
+                if not panel:IsShown() then return end
+                if home and home:IsShown() then
+                    return { key = "guide:home", view = "home", overview = overviewMode or false, fromHome = true }
+                end
+                if routeView and routeView:IsShown() then
+                    local data = routeView.NavState()
+                    if not data then return end
+                    return { key = "guide:" .. data.profession .. ":" .. data.tab,
+                        view = "route", profession = data.profession, overview = overviewMode or false, data = data,
+                        fromHome = fromHome }
+                end
+                if not guide then return end
+                return { key = "guide:training:" .. guide.id .. ":" .. tostring(filter and filter.cap or ""),
+                    view = "training", profession = guide.id, overview = overviewMode or false,
+                    cap = filter and filter.cap, fromHome = fromHome }
+            end,
+            restore = openGuide,
+            path = function(state)
+                local nav = addon.nav
+                local function route(tab)
+                    openGuide({ profession = state.profession, overview = state.overview,
+                        data = { profession = state.profession, tab = tab or "route" } })
+                end
+                local function home_()
+                    openGuide({ view = "home", profession = state.profession, overview = state.overview })
+                end
+                if state.view == "home" then
+                    return { { label = nav.text("navGuides"), go = home_ }, { label = nav.text("navOverview") } }
+                end
+                if state.fromHome then
+                    local entered = { { label = nav.text("navGuides"), go = home_ },
+                        { label = nav.professionName(state.profession), go = function() route() end } }
+                    local at = state.data and state.data.tab
+                    if state.view == "training" then entered[3] = { label = nav.text("gdRankTrainers") }
+                    elseif at == "materials" then entered[3] = { label = nav.text("gdTabMaterials") } end
+                    return entered
+                end
+                local path = { { label = nav.text("navProfessions"), go = addon.OpenProfessionOverview },
+                    { label = nav.professionName(state.profession), go = function()
+                        addon.CloseProfessionGuide()
+                    end },
+                    { label = nav.text("navGuide"), go = route } }
+                local tab = state.data and state.data.tab
+                if state.view == "training" then path[4] = { label = nav.text("gdRankTrainers") }
+                elseif tab == "materials" then path[4] = { label = nav.text("gdTabMaterials") } end
+                return path
+            end,
+        })
+    end
+
     bookPage:HookScript("OnShow", addon.RefreshProfessionGuide)
     bookPage:HookScript("OnHide", function()
         if overviewMode then addon.CloseProfessionGuide() end

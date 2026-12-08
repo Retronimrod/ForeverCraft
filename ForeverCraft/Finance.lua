@@ -191,6 +191,10 @@ end
 function finance.prune(entry, days, t)
     if not days or days <= 0 then return end
     local limit, kept = (t or time()) - days * 86400, {}
+    -- Transactions are appended in time order: if the oldest is within the retention there is nothing to drop
+    -- (this runs at every loading screen; it must not copy the whole history each time).
+    local oldest = entry.transactions[1]
+    if not oldest or oldest.t >= limit then return end
     for _, transaction in ipairs(entry.transactions) do
         if transaction.t >= limit then kept[#kept + 1] = transaction end
     end
@@ -410,7 +414,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "QUEST_TURNED_
     pcall(events.RegisterEvent, events, event)
 end
 
-local hooked
+local hooked, snapshotQueued
 local function installHooks()
     if hooked then return end
     hooked = true
@@ -465,7 +469,10 @@ events:SetScript("OnEvent", function(_, event, ...)
         local entry = finance.character()
         local days = ForeverCraftDB and tonumber(ForeverCraftDB.financeRetention) or 90
         if entry then finance.prune(entry, days) end
-        C_Timer.After(15, function() finance.snapshot() end)
+        if not snapshotQueued then
+            snapshotQueued = true
+            C_Timer.After(15, function() snapshotQueued = false; finance.snapshot() end)
+        end
     elseif event == "PLAYER_MONEY" then
         finance.moneyChanged(GetMoney())
     elseif event == "QUEST_TURNED_IN" then

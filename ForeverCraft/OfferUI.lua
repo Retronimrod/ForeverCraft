@@ -265,7 +265,7 @@ end
 
 -- Widgets -------------------------------------------------------------------------------------------
 local function button(parent, text, minimum, onClick)
-    local control = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    local control = addon.ui.button(parent, {})
     control:SetHeight(24)
     control.Fit = function(self, caption)
         self:SetText(caption)
@@ -507,6 +507,7 @@ local function buildWindow()
     UI.window = window
     local _, screenHeight = UIParent:GetSize()
     window:SetSize(940, math.min(660, screenHeight - 60))
+    if addon.nav then addon.nav.brand(window) end
     window:SetPoint("CENTER")
     window:SetFrameStrata("DIALOG")
     window:SetClampedToScreen(true)
@@ -515,7 +516,7 @@ local function buildWindow()
     window:RegisterForDrag("LeftButton")
     window:SetScript("OnDragStart", window.StartMoving)
     window:SetScript("OnDragStop", window.StopMovingOrSizing)
-    window:SetPortraitToAsset("Interface\\AddOns\\ForeverCraft\\Art\\ForeverCraftIcon")
+    addon.ui.brandPortrait(window)
     tinsert(UISpecialFrames, "ForeverCraftOfferWindow")
     window.professionRows = {}
 
@@ -682,7 +683,22 @@ local function buildWindow()
     window.status:SetPoint("RIGHT", window.post, "LEFT", -10, 0)
     window.status:SetWordWrap(true)
 
-    window:SetScript("OnShow", function() UI.refreshAll() end)
+    -- the order parchment (Art/FC_BG_CraftOffers.tga) only in the free room of the right panel between the last
+    -- control (warning line) and the post button; never behind the editable preview
+    local motif = ui.background(right, "offers", { manual = true, offsetY = 44 })
+    local function placeMotif()
+        if not motif then return end
+        local anchor = window.warning:IsShown() and (window.warning:GetText() or "") ~= "" and window.warning
+            or window.regenerate
+        local top, bottom = anchor:GetBottom(), right:GetBottom()
+        if not top or not bottom then motif:Hide() return end
+        motif.Layout(right:GetWidth(), right:GetHeight(), { free = top - bottom - 50 - 8 })
+    end
+    window.placeMotif = placeMotif
+    window:SetScript("OnShow", function()
+        UI.refreshAll()
+        if C_Timer and C_Timer.After then C_Timer.After(0, placeMotif) else placeMotif() end
+    end)
     window:Hide()
 end
 
@@ -802,9 +818,10 @@ function UI.scanOpenProfession()
         if profession.id == id then mine = true end
     end
     if not mine then return end
-    local recipes = {}
+    local recipes, states = {}, {}
     for _, recipeID in ipairs(trade.GetAllRecipeIDs() or {}) do
         local recipe = trade.GetRecipeInfo(recipeID)
+        if recipe and type(recipe.learned) == "boolean" then states[recipeID] = recipe.learned end
         if recipe and recipe.learned and recipe.name then
             local category = ""
             if recipe.categoryID and trade.GetCategoryInfo then
@@ -814,6 +831,15 @@ function UI.scanOpenProfession()
             local schematic = trade.GetRecipeSchematic and trade.GetRecipeSchematic(recipeID, false)
             local output = schematic and schematic.outputItemID
             if output and output < 1 then output = nil end
+            if addon.recipeBook then
+                local cooldown
+                if trade.GetRecipeCooldown then
+                    local fine, seconds = pcall(trade.GetRecipeCooldown, recipeID)
+                    cooldown = fine and type(seconds) == "number" and not (issecretvalue and issecretvalue(seconds))
+                        and seconds or nil
+                end
+                addon.recipeBook.recordFacts(recipeID, schematic, cooldown)
+            end
             local recipeLink
             if trade.GetRecipeLink then
                 local linked, value = pcall(trade.GetRecipeLink, recipeID)
@@ -826,7 +852,10 @@ function UI.scanOpenProfession()
     local data = store()
     data.recipeData = data.recipeData or {}
     -- An empty list right after opening is the client still loading; never overwrite with it.
-    if #recipes > 0 then data.recipeData[id] = { at = time(), recipes = recipes } end
+    if #recipes > 0 then
+        data.recipeData[id] = { at = time(), recipes = recipes }
+        if addon.recipeBook then addon.recipeBook.recordScan(id, states) end
+    end
     if trade.GetTradeSkillListLink then
         local linked, link = pcall(trade.GetTradeSkillListLink)
         if linked and type(link) == "string" and link:find("|H", 1, true) then
@@ -871,6 +900,7 @@ local function buildRecipeWindow()
     UI.recipeWindow = frame
     local _, screenHeight = UIParent:GetSize()
     frame:SetSize(560, math.min(620, screenHeight - 60))
+    if addon.nav then addon.nav.brand(frame) end
     frame:SetPoint("CENTER", 120, 0)
     frame:SetFrameStrata("DIALOG")
     frame:SetToplevel(true)
@@ -880,7 +910,7 @@ local function buildRecipeWindow()
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-    frame:SetPortraitToAsset("Interface\\AddOns\\ForeverCraft\\Art\\ForeverCraftIcon")
+    addon.ui.brandPortrait(frame)
     tinsert(UISpecialFrames, "ForeverCraftOfferRecipes")
     frame.collapsed = {}
     frame.search = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
@@ -1155,11 +1185,12 @@ function UI.showTemplates()
     if not manager then
         manager = CreateFrame("Frame", "ForeverCraftOfferTemplates", UIParent, "PortraitFrameTemplate")
         manager:SetSize(640, 420)
+        if addon.nav then addon.nav.brand(manager) end
         manager:SetPoint("CENTER", 60, -30)
         manager:SetFrameStrata("DIALOG")
         manager:SetToplevel(true)
         manager:SetClampedToScreen(true)
-        manager:SetPortraitToAsset("Interface\\AddOns\\ForeverCraft\\Art\\ForeverCraftIcon")
+        addon.ui.brandPortrait(manager)
         tinsert(UISpecialFrames, "ForeverCraftOfferTemplates")
         local list = ui.panel(manager)
         list:SetPoint("TOPLEFT", 14, -60)
@@ -1167,7 +1198,7 @@ function UI.showTemplates()
         list:SetWidth(200)
         manager.rows = {}
         manager.list = list
-        manager.empty = ui.text(list, "GameFontDisable")
+        manager.empty = ui.text(list, "GameFontHighlight", nil, ui.colors.muted)
         manager.empty:SetPoint("TOPLEFT", 12, -12)
         local editor = ui.panel(manager)
         editor:SetPoint("TOPLEFT", list, "TOPRIGHT", 10, 0)
@@ -1318,48 +1349,11 @@ function UI.postState()
     return "ready", config
 end
 
-local function actionButton(parent, primary)
-    local control = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    control:SetHeight(primary and 58 or 52)
-    control:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14, tile = true, tileSize = 64,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-    control:SetBackdropColor(0.32, 0.22, 0.13, 1)
-    if primary then control:SetBackdropBorderColor(1, 0.8, 0.32) else control:SetBackdropBorderColor(0.62, 0.45, 0.24) end
-    local shade = control:CreateTexture(nil, "BORDER")
-    shade:SetPoint("TOPLEFT", 3, -3)
-    shade:SetPoint("BOTTOMRIGHT", -3, 3)
-    shade:SetColorTexture(1, 1, 1, 1)
-    if CreateColor then
-        shade:SetGradient("HORIZONTAL", CreateColor(0.10, 0.07, 0.04, 0.55), CreateColor(0.10, 0.07, 0.04, 0.05))
-    else
-        shade:SetColorTexture(0.10, 0.07, 0.04, 0.3)
-    end
-    local glow = control:CreateTexture(nil, "ARTWORK", nil, 1)
-    glow:SetPoint("TOPLEFT", 3, -3)
-    glow:SetPoint("BOTTOMRIGHT", -3, 3)
-    glow:SetColorTexture(1, 0.8, 0.3, primary and 0.14 or 0.1)
-    glow:Hide()
-    control.glow = glow
-    control.icon = control:CreateTexture(nil, "ARTWORK", nil, 2)
-    control.icon:SetSize(primary and 38 or 34, primary and 38 or 34)
-    control.icon:SetPoint("LEFT", 10, 0)
-    control.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    control.title = control:CreateFontString(nil, "OVERLAY", primary and "GameFontNormalLarge" or "GameFontNormal")
-    control.title:SetPoint("TOPLEFT", control.icon, "TOPRIGHT", 10, -2)
-    control.title:SetPoint("RIGHT", -10, 0)
-    control.title:SetJustifyH("LEFT")
-    control.title:SetWordWrap(false)
-    control.sub = control:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    control.sub:SetPoint("TOPLEFT", control.title, "BOTTOMLEFT", 0, -3)
-    control.sub:SetPoint("RIGHT", -10, 0)
-    control.sub:SetJustifyH("LEFT")
-    control.sub:SetWordWrap(false)
-    control.sub:SetTextColor(0.9, 0.83, 0.68)
-    control:HookScript("OnEnter", function(self) self.glow:Show() end)
-    control:HookScript("OnLeave", function(self) self.glow:Hide(); GameTooltip:Hide() end)
-    return control
-end
+-- The large two-line action buttons (both offer buttons, the scan buttons) are ui.largeButton: one component, one size,
+-- one set of fonts and positions. `primary` is accepted for old callers and changes nothing.
+local function actionButton(parent) return ui.largeButton(parent) end
+
+addon.ActionButton = actionButton -- the same look for the scan buttons (AuctionScan.lua)
 
 local function postSaved()
     local config, message = savedConfig()
@@ -1376,10 +1370,12 @@ end
 
 function addon.AttachOfferButtons(column)
     if UI.postButton or not column then return end
-    local configure = actionButton(column, false)
-    configure:SetPoint("BOTTOMLEFT", column, "BOTTOMLEFT", 12, 82)
-    configure:SetPoint("BOTTOMRIGHT", column, "BOTTOMRIGHT", -12, 82)
-    configure.icon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+    local configure = actionButton(column)
+    -- fixed bottom block, independent of the log's length: post button at the pad, configure button above it
+    local pad, big = ui.theme.panel.pad, ui.theme.button.large
+    configure:SetPoint("BOTTOMLEFT", column, "BOTTOMLEFT", pad, pad + big + ui.theme.gap.panel)
+    configure:SetPoint("BOTTOMRIGHT", column, "BOTTOMRIGHT", -pad, pad + big + ui.theme.gap.panel)
+    configure.icon:SetTexture(ui.ICONS.offerConfigure)
     configure:SetScript("OnClick", function() if UI.window and UI.window:IsShown() then UI.window:Hide() else UI.open() end end)
     configure:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -1387,10 +1383,10 @@ function addon.AttachOfferButtons(column)
         GameTooltip:AddLine(t("offerTooltip"), 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    local post = actionButton(column, true)
-    post:SetPoint("BOTTOMLEFT", column, "BOTTOMLEFT", 12, 16)
-    post:SetPoint("BOTTOMRIGHT", column, "BOTTOMRIGHT", -12, 16)
-    post.icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
+    local post = actionButton(column)
+    post:SetPoint("BOTTOMLEFT", column, "BOTTOMLEFT", pad, pad)
+    post:SetPoint("BOTTOMRIGHT", column, "BOTTOMRIGHT", -pad, pad)
+    post.icon:SetTexture(ui.ICONS.offerPublish)
     post:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     post:SetScript("OnClick", function(self, mouse)
         if mouse == "RightButton" then
@@ -1454,10 +1450,13 @@ function UI.refreshPanel()
         subtitle = (config.channel or "trade") == "trade" and t("offerStateTrade") or t("offerStateChannel"):format(label or "")
     end
     post.sub:SetText(subtitle)
-    local ready = state == "ready" or state == "setup"
-    post.title:SetTextColor(ready and 1 or 0.75, ready and 0.82 or 0.68, ready and 0 or 0.5)
-    post.icon:SetDesaturated(state == "wait" or state == "nochannel")
-    if state == "posted" then post.sub:SetTextColor(0.45, 0.86, 0.45) else post.sub:SetTextColor(0.9, 0.83, 0.68) end
+    -- both large buttons keep the central title/sub fonts; the state shows through dimming and the status colour
+    local blocked = state == "wait" or state == "nochannel"
+    ui.applyFont(post.title, "actionTitle")
+    ui.applyFont(post.sub, "actionSub")
+    post.title:SetAlpha(blocked and 0.6 or 1)
+    post.icon:SetDesaturated(blocked)
+    if state == "posted" then post.sub:SetTextColor(0.45, 0.86, 0.45) end
 end
 
 -- Settings hooks (Core.lua settings page).

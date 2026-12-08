@@ -55,6 +55,8 @@ local function currentCharacter()
     return character
 end
 
+inventory.currentCharacter = currentCharacter
+
 function inventory.onChange(callback)
     listeners[#listeners + 1] = callback
 end
@@ -68,6 +70,15 @@ end
 -- depending on the client (other addons on WoW Forever use the same fallback).
 local itemLevelOf = C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo
 
+-- Identity of a weapon or armour piece, so that a protected copy stays recognisable wherever it is stored.
+local function gearGUID(itemID, location)
+    if not C_Item.GetItemGUID then return nil end
+    local class = select(6, C_Item.GetItemInfoInstant(itemID))
+    if class ~= 2 and class ~= 4 then return nil end
+    local ok, guid = pcall(C_Item.GetItemGUID, location)
+    if ok and guid and not (issecretvalue and issecretvalue(guid)) then return guid end
+end
+
 local function readSlot(bag, slot)
     local info = C_Container.GetContainerItemInfo(bag, slot)
     if not info or not info.itemID then return end
@@ -77,7 +88,8 @@ local function readSlot(bag, slot)
         level = ok and value or nil
     end
     return { id = info.itemID, link = info.hyperlink, count = info.stackCount or 1,
-        quality = info.quality, level = level, bound = info.isBound or nil, slot = slot }
+        quality = info.quality, level = level, bound = info.isBound or nil, slot = slot,
+        guid = ItemLocation and gearGUID(info.itemID, ItemLocation:CreateFromBagAndSlot(bag, slot)) or nil }
 end
 
 local function bagIDs()
@@ -126,7 +138,8 @@ function inventory.scanBags()
         if link then
             equipped[#equipped + 1] = { id = C_Item.GetItemInfoInstant(link), link = link, count = 1,
                 quality = GetInventoryItemQuality and GetInventoryItemQuality("player", slot) or nil,
-                bound = true, slot = slot }
+                bound = true, slot = slot, guid = ItemLocation and ItemLocation.CreateFromEquipmentSlot
+                    and gearGUID(C_Item.GetItemInfoInstant(link), ItemLocation:CreateFromEquipmentSlot(slot)) or nil }
         end
     end
     character.equipped = equipped

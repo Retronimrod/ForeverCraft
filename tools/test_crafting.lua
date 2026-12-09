@@ -733,6 +733,135 @@ do
     craft.Cancel("test")
 end
 
+-- 0.1.217: "go to recipe" (craft.Show) only navigates: it selects the order and the recipe, opens the profession
+-- when needed, never crafts and never counts anything
+do
+    fresh()
+    -- the block before this one replaced these two
+    env.castingSpell = function() return world.casting end
+    env.routeOf = function() end
+    local crafted = 0
+    env.craftRecipe = function() crafted = crafted + 1; return true end
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG, 1)
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG2, 3)
+    addon.AddShoppingRecipe(ForeverCraftShopping, MULTI, 2)
+    bags[CLOTH], bags[THREAD] = 40, 5
+    world.active, world.craftable = TAILORING, 5
+
+    check("show: profession open -> shown", craft.Show(BAG2), "shown")
+    check("show: recipe selected by ID", world.selected, BAG2)
+    check("show: order is the shown recipe", craft.GetJob().id, BAG2)
+    check("show: open quantity from the plan", craft.GetOpen(), 3)
+    check("show: no craft started", crafted, 0)
+    check("show: nothing counted", ForeverCraftShopping[BAG2].done, 0)
+    check("show: state ready, not crafting", craft.IsCrafting(), false)
+    check("show: choice = open quantity", craft.GetChoice(), 3)
+
+    -- between several planned recipes
+    check("show: other recipe", craft.Show(BAG), "shown")
+    check("show: other recipe selected", world.selected, BAG)
+    check("show: its own open quantity", craft.GetOpen(), 1)
+    check("show: recipe with several results per craft", craft.Show(MULTI), "shown")
+    check("show: that recipe's open crafts (not items)", craft.GetOpen(), 2)
+    check("show: still nothing crafted", crafted, 0)
+
+    -- another profession open: the profession is opened first, the recipe follows
+    fresh()
+    addon.AddShoppingRecipe(ForeverCraftShopping, ENCHANT, 1)
+    world.active = TAILORING
+    check("show: other profession -> opened", craft.Show(ENCHANT), "opened")
+    check("show: state while the profession opens", stateIs(), S.OPENING_PROFESSION)
+    world.active, world.craftable = ENCHANTING, 5
+    craft.OnData()
+    check("show: recipe selected after the profession opened", world.selected, ENCHANT)
+
+    -- refusals
+    fresh()
+    check("show: recipe not in the plan", craft.Show(BAG), "nothing_open")
+    check("show: no recipe", craft.Show(nil), "recipe_unknown")
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG, 1)
+    world.combat = true
+    check("show: refused in combat", craft.Show(BAG), "combat")
+    world.combat = false
+    C_TradeSkillUI.GetRecipeInfo = (function(base)
+        return function(id) local info = base(id); if info and id == BAG then info.learned = false end; return info end
+    end)(C_TradeSkillUI.GetRecipeInfo)
+    world.active, world.craftable = TAILORING, 5
+    craft.Select(BAG)
+    check("show: recipe not learned", craft.Show(BAG), "unlearned")
+    C_TradeSkillUI.GetRecipeInfo = function(id)
+        local recipe = recipes[id]
+        return recipe and { recipeID = id, name = recipe.name, learned = true } or nil
+    end
+
+    -- a running series is never disturbed
+    fresh()
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG, 2)
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG2, 2)
+    bags[CLOTH], bags[THREAD] = 40, 5
+    world.active, world.craftable = TAILORING, 5
+    env.craftRecipe = function() return true end
+    check("show: series started by the craft button", craft.Start(BAG, 2), "started")
+    check("show: refused while a series runs", craft.Show(BAG2), "busy")
+    check("show: the series' order is kept", craft.GetJob().id, BAG)
+    -- only the confirmed cast counts, never the navigation
+    succeed(BAG)
+    check("show: one confirmed cast counted", ForeverCraftShopping[BAG].done, 1)
+    succeed(BAG)
+    check("show: last confirmed cast removes the entry", ForeverCraftShopping[BAG], nil)
+    check("show: the other entry untouched", ForeverCraftShopping[BAG2].done, 0)
+
+    -- the open quantity goes into the professions window's own quantity box, capped to what can be crafted
+    fresh()
+    env.castingSpell = function() return world.casting end
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG2, 4)
+    bags[CLOTH], bags[THREAD] = 40, 5
+    world.active, world.craftable, world.box = TAILORING, 5, nil
+    check("take: shown", craft.Show(BAG2), "shown")
+    check("take: box = open quantity", world.box, 4)
+    fresh()
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG2, 4)
+    world.active, world.craftable, world.box = TAILORING, 2, nil
+    craft.Show(BAG2)
+    check("take: box capped to the craftable quantity", world.box, 2)
+    fresh()
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG2, 4)
+    world.active, world.craftable, world.box = TAILORING, 0, nil
+    craft.Show(BAG2)
+    check("take: nothing craftable -> box untouched", world.box, nil)
+    -- progress: after a confirmed craft the box follows the remaining open quantity
+    fresh()
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG2, 3)
+    bags[CLOTH], bags[THREAD] = 40, 5
+    world.active, world.craftable, world.box = TAILORING, 5, nil
+    craft.Show(BAG2)
+    check("take: first box", world.box, 3)
+    env.craftRecipe = function() return true end
+    check("take: series by the craft button", craft.Start(BAG2, 1), "started")
+    succeed(BAG2)
+    check("take: progress counted", ForeverCraftShopping[BAG2].done, 1)
+    check("take: box follows the remaining open quantity", world.box, 2)
+    -- another recipe chosen by the player: no more overriding
+    fresh()
+    addon.AddShoppingRecipe(ForeverCraftShopping, BAG2, 3)
+    world.active, world.craftable, world.box = TAILORING, 5, nil
+    craft.Show(BAG2)
+    world.box = 7
+    craft.PlayerChose(BAG)
+    craft.Evaluate()
+    check("take: player's own choice is not overridden", world.box, 7)
+
+    -- cooldown: shown, navigation still possible
+    fresh()
+    addon.AddShoppingRecipe(ForeverCraftShopping, COOLDOWN, 1)
+    world.active, world.craftable = TAILORING, 5
+    world.cooldown[COOLDOWN] = 3600
+    check("show: recipe on cooldown can be shown", craft.Show(COOLDOWN), "shown")
+    check("show: cooldown is the reason it can not craft", select(2, craft.GetState()), "cooldown")
+    check("show: cooldown does not count anything", ForeverCraftShopping[COOLDOWN].done, 0)
+    fresh()
+end
+
 print("")
 if failures == 0 then
     print(("ALL OK (%d checks)"):format(total))

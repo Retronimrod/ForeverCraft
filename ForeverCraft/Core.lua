@@ -1,7 +1,7 @@
 local addonName, addon = ...
 -- Fallback only; the real version always comes from the TOC so the two never drift apart.
 local getMetadata = C_AddOns and C_AddOns.GetAddOnMetadata
-local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.216"
+local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.218"
 local curseForgeProfile = "https://www.curseforge.com/members/nimri82/projects"
 local events = CreateFrame("Frame")
 local root, page, list, form, planner, settings
@@ -479,15 +479,23 @@ end
 ------------------------------------------------------------------------------
 local function launcherTooltip(self)
     local row = self.row
-    if not row.launchID then return end
+    local id = self.navigate and self.recipeID or row.launchID
+    if not id then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     if craft.IsCrafting() then
         GameTooltip:AddLine(craftText("craftLauncherLocked"), 1, 0.62, 0.25, true)
     end
-    local _, name = professionForRecipe(row.launchID)
+    if self.navigate then
+        -- navigation only: nothing is crafted here
+        GameTooltip:AddLine(craftText("pcGoto"), 1, 1, 1, true)
+        GameTooltip:AddLine(craftText("pcGotoTip"), 1, 0.85, 0.64, true)
+        GameTooltip:Show()
+        return
+    end
+    local _, name = professionForRecipe(id)
     GameTooltip:AddLine(craftText("craftLauncherTip", name or addon.GetText().unknownProfession), 1, 1, 1, true)
-    GameTooltip:AddLine(craftText(craft.Ready(row.launchID) and "craftOneClick" or "craftTwoClicks"), 0.7, 0.9, 1, true)
-    local duration = castDuration(row.launchID)
+    GameTooltip:AddLine(craftText(craft.Ready(id) and "craftOneClick" or "craftTwoClicks"), 0.7, 0.9, 1, true)
+    local duration = castDuration(id)
     if duration and row.launchCount and row.launchCount > 0 then
         local seconds = math.ceil(duration * row.launchCount)
         GameTooltip:AddLine(addon.GetText().craftDuration:format(SecondsToTime(seconds)), 1, 0.85, 0.64, true)
@@ -495,9 +503,10 @@ local function launcherTooltip(self)
     GameTooltip:Show()
 end
 
-local function createLauncher(row, width)
+-- navigate: a button that only shows the recipe ("go to recipe"); it never crafts (addon.ShowRecipe).
+local function createLauncher(row, width, navigate)
     local launch = CreateFrame("Button", nil, row, secureButtonTemplates)
-    launch.row = row
+    launch.row, launch.navigate = row, navigate
     launch:SetSize(width, 21)
     launch:RegisterForClicks("LeftButtonUp")
     launch:SetAttribute("useOnKeyDown", false)
@@ -513,10 +522,14 @@ local function createLauncher(row, width)
     end)
     -- the shared craft action: crafts at once with the profession open, else opens it
     launch:SetScript("PostClick", function(_, mouseButton, down)
-        if down or mouseButton ~= "LeftButton" or not row.launchID then return end
-        local result = addon.CraftClick(row.launchID, row.launchCount, row.launchOptions)
+        local id = launch.navigate and launch.recipeID or row.launchID
+        if down or mouseButton ~= "LeftButton" or not id then return end
+        local result
+        if launch.navigate then result = addon.ShowRecipe(id)
+        else result = addon.CraftClick(id, row.launchCount, row.launchOptions) end
         -- Leave the planning list so the original professions window is visible.
-        if (result == "opened" or result == "manual") and shoppingWindow and shoppingWindow:IsShown() then
+        if (result == "opened" or result == "manual" or result == "shown")
+            and shoppingWindow and shoppingWindow:IsShown() then
             shoppingWindow:Hide()
         end
         GameTooltip:Hide()
@@ -540,12 +553,9 @@ local function bindLauncher(row, id, options, count)
 end
 
 ------------------------------------------------------------------------------
--- Order panel on Blizzard's crafting page: quantity choice and the craft buttons.
--- The craft buttons click Blizzard's own Create button (secure "click" action) after
--- the controller accepted the quantity, so Blizzard does the actual crafting.
+-- Secure craft button used by the list rows and the level route window. The professions window's own
+-- Create buttons stay the only craft controls on the recipe page (no order box of our own there).
 ------------------------------------------------------------------------------
-local orderPanel
-
 local function secureCraftButton(parent, width, getCount)
     local control = CreateFrame("Button", nil, parent, secureButtonTemplates)
     control:SetSize(width, 22)
@@ -579,6 +589,37 @@ function addon.OpeningSpell(recipeID)
     return professionSpell(profession)
 end
 
+-- Navigation only: the recipe of a plan entry in the professions window (profession opened first if needed,
+-- recipe selected and scrolled into view by the client's own selection, the open quantity taken from the plan
+-- by the controller). Crafting stays with the craft buttons. -> the controller's result or a refusal
+function addon.ShowRecipe(recipeID)
+    local function say(key)
+        print("ForeverCraft: " .. (addon.GetText()[key] or addon.strings.enUS[key] or key))
+    end
+    if InCombatLockdown() then say("craftReason_combat"); return "combat" end
+    local professionID = recipeID and professionForRecipe(recipeID)
+    if not professionID then say("craftReason_recipe_unknown"); return "recipe_unknown" end
+    if not professionWindowShows(professionID) and not professionSpell(professionID) then
+        say("pcNoProfession")
+        return "no_profession"
+    end
+    local entry = ForeverCraftShopping and ForeverCraftShopping[recipeID]
+    local status = addon.recipeBook and addon.recipeBook.status(recipeID, addon.inventory
+        and addon.inventory.currentKey(), professionID)
+    local needsLearning = status == "unlearned" or type(entry) == "table" and addon.PlanNote(recipeID, entry)
+    if status ~= "learned" and needsLearning then
+        say("craftReason_recipe_unknown")
+        return "unlearned"
+    end
+    -- ForeverCraft's own pages would cover the recipe: closed before the window shows
+    if addon.CloseForeverCraftOverlays then addon.CloseForeverCraftOverlays() end
+    local result = craft.Show(recipeID)
+    if result == "unlearned" then say("craftReason_recipe_unknown")
+    elseif result ~= "shown" and result ~= "opened" then say("craftReason_" .. result) end
+    queue()
+    return result
+end
+
 -- One click on any craft control: do it, or say what the next click will do.
 function addon.CraftClick(recipeID, wanted, options)
     if InCombatLockdown() then
@@ -601,153 +642,22 @@ function addon.RefreshCraftViews()
     queue()
 end
 
+-- Like bindLauncher, for a navigation button: it casts the profession spell only while the profession is not shown.
+local function bindNavigator(control, recipeID)
+    control.recipeID = recipeID
+    if InCombatLockdown() then return end
+    local spell = recipeID and addon.OpeningSpell(recipeID)
+    control:SetAttribute("type", spell and "spell" or nil)
+    control:SetAttribute("spell", spell)
+    control:SetShown(recipeID ~= nil)
+    control:SetEnabled(recipeID ~= nil and not craft.IsCrafting())
+end
+
 -- The secure craft controls, shared with the level route's small window and the list.
 addon.craftControls = {
     launcher = createLauncher, bind = bindLauncher, secure = secureCraftButton, progressTrack = progressTrack,
     window = function() return page end, professionSpell = professionSpell,
 }
-
-local function buildOrderPanel()
-    local create = page.CreateButton
-    if not create then return end
-    orderPanel = CreateFrame("Frame", nil, page, "BackdropTemplate")
-    orderPanel:SetSize(452, 90)
-    orderPanel:SetPoint("BOTTOMRIGHT", create, "TOPRIGHT", 0, 6)
-    orderPanel:SetFrameLevel(page:GetFrameLevel() + 30)
-    orderPanel:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
-        edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    orderPanel:SetBackdropColor(0.12, 0.085, 0.055, 0.97)
-    orderPanel:SetBackdropBorderColor(0.78, 0.63, 0.41)
-    orderPanel:EnableMouse(true)
-    orderPanel:Hide()
-    orderPanel.title = label(orderPanel, "GameFontNormal", "")
-    orderPanel.title:SetPoint("TOPLEFT", 11, -9)
-    orderPanel.title:SetPoint("TOPRIGHT", -190, -9)
-    orderPanel.title:SetWordWrap(false)
-    orderPanel.state = label(orderPanel, "GameFontNormalSmall", "")
-    orderPanel.state:SetPoint("TOPRIGHT", -28, -10)
-    orderPanel.state:SetJustifyH("RIGHT")
-    orderPanel.info = label(orderPanel, "GameFontHighlightSmall", "")
-    orderPanel.info:SetPoint("TOPLEFT", 11, -27)
-    orderPanel.info:SetPoint("TOPRIGHT", -11, -27)
-    orderPanel.info:SetWordWrap(false)
-    orderPanel.close = CreateFrame("Button", nil, orderPanel, "UIPanelCloseButton")
-    orderPanel.close:SetSize(addon.ui.theme.header.iconButton, addon.ui.theme.header.iconButton)
-    orderPanel.close:SetPoint("TOPRIGHT", -4, -4)
-    orderPanel.close:SetScript("OnClick", function() craft.Cancel("player"); queue() end)
-    orderPanel.close:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(craftText("craftCancelTip"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    orderPanel.close:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-    local amount = CreateFrame("EditBox", nil, orderPanel, "NumericInputSpinnerTemplate")
-    orderPanel.amount = amount
-    amount:SetWidth(36)
-    amount:SetPoint("BOTTOMLEFT", 32, 11)
-    amount:SetAutoFocus(false)
-    amount:SetMaxLetters(4)
-    amount.clampIfInputExceedsRange = true
-    amount:SetMinMaxValues(1, 1)
-    amount:SetScript("OnEnterPressed", amount.ClearFocus)
-    amount:SetOnValueChangedCallback(function()
-        if not orderPanel.updating then craft.SetChoice(amount:GetValue()); queue() end
-    end)
-    amount:HookScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(craftText("craftChoiceTip"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    amount:HookScript("OnLeave", function() GameTooltip:Hide() end)
-    orderPanel.action = button(orderPanel, 132, "")
-    orderPanel.action:SetPoint("BOTTOMRIGHT", -10, 11)
-    orderPanel.action:SetScript("OnClick", function(self)
-        if self.mode == "reselect" then craft.RequestRecipe() else craft.Dismiss() end
-        queue()
-    end)
-end
-
--- Secure buttons can only be set up outside combat, so they are created on first use.
-local function createOrderButtons()
-    local amount = orderPanel.amount
-    orderPanel.craftOne = secureCraftButton(orderPanel, 118, function() return 1 end)
-    orderPanel.craftOne:SetPoint("LEFT", amount.IncrementButton or amount, "RIGHT", 10, 0)
-    orderPanel.craftChoice = secureCraftButton(orderPanel, 132, function() return craft.GetChoice() end)
-    orderPanel.craftChoice:SetPoint("LEFT", orderPanel.craftOne, "RIGHT", 6, 0)
-end
-
-local function refreshOrderPanel()
-    if not orderPanel then return end
-    local state, why = craft.GetState()
-    local job = craft.GetJob()
-    local failure = craft.GetLastError()
-    local visible = page:IsVisible() and state ~= CS.IDLE and (job ~= nil or failure ~= nil)
-        and not (addon.mini and addon.mini.Covers(job))
-    if visible and job and state ~= CS.COMPLETED then
-        visible = craftEnv.activeProfession() == job.professionID
-    end
-    local combat = InCombatLockdown()
-    if not (combat and orderPanel:IsProtected()) then orderPanel:SetShown(visible) end
-    if not visible then return end
-
-    local stateText, color = stateLabel(state)
-    orderPanel.state:SetText(stateText)
-    orderPanel.state:SetTextColor(color[1], color[2], color[3])
-    orderPanel.title:SetText(craftText("craftOrderTitle", job and job.name or failure.name))
-    local info
-    if job then
-        local open = craft.GetOpen(job)
-        info = craftText("craftOpenCount", open)
-        if job.manual then
-            info = craftText("craftManualHint", open)
-        elseif job.craftable > 0 or state == CS.READY or state == CS.INTERRUPTED then
-            info = info .. "   ·   " .. craftText("craftCraftable", job.craftable)
-        end
-        local yield = not job.manual and yieldText(job.id)
-        if yield then info = info .. "   ·   " .. yield end
-        if why and state ~= CS.READY and state ~= CS.CRAFTING then info = info .. "\n" .. reasonText(why) end
-    else
-        info = reasonText(failure.reason)
-    end
-    orderPanel.info:SetWordWrap(info:find("\n") ~= nil)
-    orderPanel.info:SetText(info)
-
-    local canCraft = craft.CanCraft()
-    local manual = job and job.manual
-    local choice = craft.GetChoice()
-    orderPanel.updating = true
-    orderPanel.amount:SetMinMaxValues(1, math.max(1, job and job.craftable or 1))
-    if orderPanel.amount:GetValue() ~= choice and not orderPanel.amount:HasFocus() then
-        orderPanel.amount:SetValue(choice)
-    end
-    orderPanel.updating = nil
-    local mode
-    if state == CS.LOADING_RECIPE and (why == "other_recipe" or why == "recipe_not_selected") then
-        mode = "reselect"
-    elseif state == CS.COMPLETED or (state == CS.ERROR and not job) then
-        mode = "dismiss"
-    end
-    orderPanel.action.mode = mode
-    orderPanel.action:SetText(mode == "reselect" and craftText("craftReselect") or craftText("craftDismiss"))
-    orderPanel.action:SetShown(mode ~= nil)
-    -- The quantity row is hidden while the panel offers "Select recipe" or "OK" instead.
-    local showCraft = job ~= nil and not manual and mode == nil and state ~= CS.COMPLETED
-    orderPanel.amount:SetShown(showCraft)
-    if combat then return end
-    if not orderPanel.craftOne then createOrderButtons() end
-    orderPanel.craftOne:SetText(craftText("craftButtonCount", 1))
-    orderPanel.craftChoice:SetText(craftText("craftButtonCount", choice))
-    for _, control in ipairs({ orderPanel.craftOne, orderPanel.craftChoice }) do
-        control:SetAttribute("type", "click")
-        control:SetAttribute("clickbutton", page.CreateButton)
-        control:SetShown(showCraft)
-        control:SetEnabled(canCraft)
-    end
-end
 
 craft.OnChange(function()
     planDirty = true
@@ -802,9 +712,13 @@ local function createPlannedJobRow(card, refresh)
         craft.OnPlanChanged()
         refresh()
     end)
+    -- quantity controls, then "go to recipe", then remove: navigation only, crafting stays with row.craft below
+    row.toRecipe = createLauncher(row, 100, true)
+    row.toRecipe:SetHeight(22)
+    row.toRecipe:SetPoint("RIGHT", row.remove, "LEFT", -4, 0)
     row.save = button(row, 76, "")
     row.save:SetHeight(22)
-    row.save:SetPoint("RIGHT", row.remove, "LEFT", -4, 0)
+    row.save:SetPoint("RIGHT", row.toRecipe, "LEFT", -4, 0)
     row.target = CreateFrame("EditBox", nil, row, "NumericInputSpinnerTemplate")
     row.target:SetSize(42, 22)
     row.target:SetPoint("RIGHT", row.save, "LEFT", -25, 0)
@@ -861,6 +775,8 @@ local function updatePlannedJobRow(row, job, notes)
     end
     if job.note then notes[#notes + 1] = job.note end
     row.save:SetText(L.planSave)
+    row.toRecipe:SetText(craftText("pcGoto"))
+    bindNavigator(row.toRecipe, job.id)
     local locked = craft.IsLocked(job.id)
     row.save:SetEnabled(not locked)
     row.remove:SetEnabled(not locked)
@@ -895,6 +811,7 @@ local function refreshShopping()
     end
     if shoppingBand and shoppingDocked then shoppingBand.Set(shoppingContext()) end
     addon.RefreshSideShopping(shoppingSections)
+    if addon.planCompanion then addon.planCompanion.Refresh() end
     if not shoppingWindow or not shoppingWindow:IsShown() or InCombatLockdown() then return end
     local L = addon.GetText()
     -- Title, hint and buttons first: they must stay readable whatever a row does.
@@ -1509,10 +1426,12 @@ queue = function()
         end
         craft.Evaluate()
         refresh()
-        refreshOrderPanel()
         if planDirty or (shoppingWindow and shoppingWindow:IsShown()) then
             planDirty = false
             refreshShopping()
+        elseif addon.planCompanion then
+            -- a profession or window change: the companion window follows the open profession
+            addon.planCompanion.Refresh()
         end
     end)
 end
@@ -1782,6 +1701,16 @@ local function attach()
     end)
     planner.hint:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    -- short confirmation on the button itself: no extra frame, nothing moves
+    local confirmToken = 0
+    local function confirmPlanned()
+        confirmToken = confirmToken + 1
+        local token = confirmToken
+        planner.shopping:SetText(craftText("pcPlanned"))
+        C_Timer.After(2, function()
+            if token == confirmToken then planner.shopping:SetText(addon.GetText().addShopping) end
+        end)
+    end
     planner.shopping = button(planner, 100, "")
     planner.shopping:SetSize(100, addon.ui.theme.button.height)
     planner.shopping:SetPoint("RIGHT", planner, "RIGHT", 0, 0)
@@ -1791,11 +1720,13 @@ local function attach()
             amount:GetValue(), page.professionInfo)
         if not ok then
             print("ForeverCraft: " .. addon.GetText().nothingToAdd)
-        else
-            craft.Log("Plan %s: +%d added, open %d", tostring(recipe.recipeID), added, open)
-            craft.OnPlanChanged()
+            return
         end
-        showShopping(true)
+        craft.Log("Plan %s: +%d added, open %d", tostring(recipe.recipeID), added, open)
+        -- No change of view: profession, recipe, list position, search and categories stay as they are. The
+        -- list, the companion window and the rail follow the plan; the button confirms it for a moment.
+        addon.RefreshPlanViews()
+        confirmPlanned()
     end)
     planner.shopping:SetScript("OnEnter", function(self)
         local L = addon.GetText()
@@ -1917,6 +1848,20 @@ local function attach()
         root:HookScript("OnHide", addon.CloseDisenchant)
     end
 
+    -- "Planned crafts" at the right edge of the window: another view of the plan, only while the crafting page
+    -- itself is what the window shows
+    if addon.planCompanion then
+        addon.planCompanion.Attach(root, {
+            profession = craftEnv.activeProfession,
+            selected = craftEnv.selectedRecipeID,
+            blocked = function()
+                return (shoppingWindow and shoppingWindow:IsShown() and shoppingDocked)
+                    or (addon.IsGuideOpen and addon.IsGuideOpen()) or (addon.IsLedgerDocked and addon.IsLedgerDocked())
+                    or (addon.IsDisenchantOpen and addon.IsDisenchantOpen()) or false
+            end,
+        })
+    end
+
     -- The main logo (see ui.captureLogo in UIKit.lua): the client puts its overview mark or the open profession's icon
     -- into this window's portrait. The overview mark is remembered once; from then on every view of the window shows
     -- it, whichever module or profession was open before. Only the portrait texture is replaced (a secure post-hook,
@@ -2020,12 +1965,15 @@ local function attach()
     if root.SetTab then hooksecurefunc(root, "SetTab", nativeLayoutChanged) end
     if page.Refresh then hooksecurefunc(page, "Refresh", recipeLayoutChanged) end
     if page.SelectRecipe then hooksecurefunc(page, "SelectRecipe", recipeLayoutChanged) end
+    if page.SelectRecipe and addon.planCompanion then
+        -- the recipe marked in the companion window follows the shown recipe
+        hooksecurefunc(page, "SelectRecipe", addon.planCompanion.Refresh)
+    end
     if EventRegistry and EventRegistry.RegisterCallback then
         EventRegistry:RegisterCallback("ProfessionsDebug.CraftingRecipeListRecipeClicked",
             function(_, _, _, _, info) if info then craft.PlayerChose(info.recipeID) end end, addon)
     end
     if page.CreateMultipleInputBox then page.CreateMultipleInputBox:HookScript("OnTextChanged", queue) end
-    buildOrderPanel()
     if addon.AttachGearUpgrades then addon.AttachGearUpgrades(root, page, list, form) end
     localize()
     queueLayout()

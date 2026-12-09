@@ -5,7 +5,7 @@ local _, addon = ...
 local planRows = {}
 addon.planRows = planRows
 
-local ICON, LEFT, CONTROLS, MIN_HEIGHT = 32, 40, 196, 50
+local ICON, LEFT, CONTROLS, MIN_HEIGHT = 32, 40, 300, 50
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local BORDER = "Interface\\Common\\WhiteIconFrame"
 

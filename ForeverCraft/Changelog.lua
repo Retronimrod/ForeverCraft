@@ -6,6 +6,28 @@ local _, addon = ...
 -- shows the English lines.
 -- luacheck: push max_line_length 400
 addon.changelog = {
+    { version = "0.1.218", date = "2026-12-09",
+        en = {
+            "Recipe page: the extra order box below the recipe details is gone. Crafting is done only with the professions window's usual buttons (Create All, quantity, Create). When you come from the shopping list or the companion window, the open quantity is taken into the quantity box, limited to what can be crafted now; "
+                .. "confirmed crafts are still counted to the plan.",
+        },
+        de = {
+            "Rezeptseite: Der zusätzliche Auftragskasten unter den Rezeptdetails entfällt. Hergestellt wird nur mit den gewohnten Schaltflächen des Berufsfensters (Alle erstellen, Menge, Erstellen). Kommst du aus der Einkaufsliste oder dem Begleitfenster, wird die offene Menge ins Mengenfeld übernommen, begrenzt auf die aktuell herstellbare Menge; "
+                .. "bestätigte Herstellungen werden weiterhin der Planung angerechnet.",
+        } },
+    { version = "0.1.217", date = "2026-12-09",
+        en = {
+            "Planning no longer jumps to the shopping list: \"Plan\" adds the recipe to the existing plan and keeps the open profession, the selected recipe, the scroll position, search, filters and open categories. The button confirms with \"Planned\" for a moment.",
+            "Shopping and farming list, crafts: a new \"Go to recipe\" button between the quantity controls and the remove button opens the profession, selects the recipe and shows its details; the open quantity is taken from the plan. Crafting stays with the existing craft buttons.",
+            "New companion window \"Planned crafts\" at the right edge of the professions window: the open entries of the open profession with item icon and tooltip, quality colour, made/planned, open quantity, material state, cooldown or missing requirement and a \"Go to recipe\" button. " ..
+            "It follows the plan, the bags and confirmed crafts, hides itself when nothing is open, scrolls when long, stays on screen and can be folded with the small button at its top right.",
+        },
+        de = {
+            "Das Einplanen springt nicht mehr zur Einkaufsliste: \"Planen\" fügt das Rezept der bestehenden Planung hinzu und behält den geöffneten Beruf, das gewählte Rezept, die Scrollposition, Suche, Filter und geöffnete Kategorien. Die Schaltfläche bestätigt kurz mit \"Eingeplant\".",
+            "Einkaufs- und Farmliste, Herstellungen: Eine neue Schaltfläche \"Zum Rezept\" zwischen den Mengensteuerungen und dem Entfernen-Button öffnet den Beruf, wählt das Rezept aus und zeigt dessen Details; die offene Menge kommt aus der Planung. Hergestellt wird weiter mit den vorhandenen Herstellen-Schaltflächen.",
+            "Neues Begleitfenster \"Geplante Herstellungen\" rechts am Berufsfenster: die offenen Einträge des geöffneten Berufs mit Gegenstandsicon und Tooltip, Qualitätsfarbe, hergestellt/geplant, offener Menge, Materialstatus, Abklingzeit oder fehlender Voraussetzung und einer Schaltfläche \"Zum Rezept\". " ..
+            "Es folgt der Planung, den Taschen und bestätigten Herstellungen, blendet sich aus, wenn nichts offen ist, scrollt bei vielen Einträgen, bleibt im sichtbaren Bereich und lässt sich über die kleine Schaltfläche oben rechts ein- und ausklappen.",
+        } },
     { version = "0.1.216", date = "2026-12-08",
         en = {
             "Shopping and farming list: the material table, the column heads and the button labels are visible again. A call of a text function the client does not have stopped the list while it was built (after the title, before the buttons and rows).",

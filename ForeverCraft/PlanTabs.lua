@@ -664,6 +664,7 @@ local function guarded(row, work)
     -- explicit appends: a table constructor with a nil first entry would end ipairs at once
     if row.make and row.make.craft then controls[#controls + 1] = row.make.craft end
     if row.craft then controls[#controls + 1] = row.craft end
+    if row.toRecipe then controls[#controls + 1] = row.toRecipe end
     if row.use then controls[#controls + 1] = row.use end
     for _, control in ipairs(controls) do
         if addon.DetachSecure and addon.DetachSecure(control) then held[#held + 1] = control end

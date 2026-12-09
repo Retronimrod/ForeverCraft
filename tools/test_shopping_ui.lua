@@ -1551,7 +1551,196 @@ local planner
 for _, frame in ipairs(frames) do
     if rawget(frame, "shopping") and rawget(frame, "skillScale") then planner = frame end
 end
-step("shopping list in the window", function() planner.shopping:Click() end)
+-- 0.1.217: the companion window "Planned crafts" (another view of the plan) --------------------------
+do
+    local companion = addon.planCompanion
+    check("companion: module loaded", companion ~= nil and companion.Update ~= nil)
+    local kept, savedPlan = {}, ForeverCraftShopping
+    ForeverCraftShopping = {
+        [9001] = { items = { [2589] = 4 }, perCraft = { [2589] = 2 }, done = 0, target = 2, professionID = 197,
+            recipeName = "Runecloth Bag", output = 14046, outputCount = 1 },
+        [9002] = { items = { [2589] = 3 }, perCraft = { [2589] = 3 }, done = 1, target = 4, professionID = 197,
+            recipeName = "Felcloth Boots", output = 14153, outputCount = 1 },
+        [9003] = { items = { [2589] = 1 }, perCraft = { [2589] = 1 }, done = 0, target = 1, professionID = 185,
+            recipeName = "Other profession", output = 1, outputCount = 1 },
+        [9004] = { items = { [2589] = 1 }, perCraft = { [2589] = 1 }, done = 0, target = 1, professionID = 197,
+            recipeName = "Shopping only", output = 2, outputCount = 1, buyOnly = true },
+    }
+    kept.shown = ForeverCraftShopping
+    local function rowsOf()
+        local list = {}
+        for _, frame in ipairs(frames) do
+            if rawget(frame, "recipeID") and rawget(frame, "iconButton") and frame:IsShown() then
+                list[#list + 1] = frame
+            end
+        end
+        table.sort(list, function(a, b) return a.recipeID < b.recipeID end)
+        return list
+    end
+    local function ids()
+        local out = {}
+        for _, row in ipairs(rowsOf()) do out[#out + 1] = row.recipeID end
+        return table.concat(out, ",")
+    end
+    step("companion: update", function() companion.Update() end)
+    local panel = companion.Panel()
+    check("companion: window appears for the open profession", panel ~= nil and panel:IsShown())
+    check("companion: only open entries of this profession (not other profession, not shopping only)",
+        ids() == "9001,9002", ids())
+    check("companion: title", panel and panel._state.title and panel._state.title:find(L.pcTitle, 1, true) ~= nil,
+        panel and panel._state.title)
+
+    -- data: the same figures as the list
+    local jobs = companion.Jobs(197)
+    check("companion data: two open entries", #jobs == 2, #jobs)
+    local second = jobs[2]
+    local status = companion.Status(second)
+    check("companion data: made 1 of 4, open 3", status.made == 1 and status.target == 4 and status.open == 3,
+        tostring(status.made) .. "/" .. tostring(status.target) .. " open " .. tostring(status.open))
+    check("companion data: material state is the list's estimate", status.material ~= nil
+        and status.craftable == second.craftable)
+    check("companion data: no second plan (the plan table is the only store)", next(companion) ~= nil
+        and rawget(addon.planCompanion, "plan") == nil)
+
+    -- the go-to-recipe buttons navigate only
+    local gone, crafted = {}, 0
+    local realShow = addon.ShowRecipe
+    addon.ShowRecipe = function(id) gone[#gone + 1] = id; return "shown" end
+    addon.CraftClick = function() crafted = crafted + 1 end
+    local rows = rowsOf()
+    check("companion: button label", rows[1].button:GetText() == L.pcGoto, rows[1].button:GetText())
+    rows[2].button:Click()
+    rows[1]:Click()
+    check("companion: both buttons go to their own recipe ID", gone[1] == 9002 and gone[2] == 9001,
+        table.concat(gone, ","))
+    check("companion: navigation never crafts", crafted == 0)
+    addon.ShowRecipe = realShow
+
+    -- the plan changes: the window follows at once
+    ForeverCraftShopping[9005] = { items = { [2589] = 1 }, perCraft = { [2589] = 1 }, done = 0, target = 1,
+        professionID = 197, recipeName = "Magic Bag", output = 14047, outputCount = 1 }
+    step("companion: new recipe planned", function() addon.RefreshPlanViews() end)
+    check("companion: a newly planned recipe shows up at once", ids() == "9001,9002,9005", ids())
+    ForeverCraftShopping[9001].target = 5
+    step("companion: quantity changed", function() addon.RefreshPlanViews() end)
+    check("companion: changed quantity taken over", companion.Status(companion.Jobs(197)[1]).open == 5)
+    ForeverCraftShopping[9005] = nil
+    step("companion: confirmed craft completed the entry", function() addon.RefreshPlanViews() end)
+    check("companion: finished entry leaves the list", ids() == "9001,9002", ids())
+
+    -- cooldown and missing requirement are shown
+    local env = addon.craft.env
+    local realCooldown = env.cooldown
+    env.cooldown = function(id) return id == 9002 and 125 or nil end
+    local coolStatus = companion.Status(companion.Jobs(197)[2])
+    check("companion: cooldown shown as a remark", #coolStatus.notes >= 1 and coolStatus.cooldown == 125)
+    env.cooldown = realCooldown
+    ForeverCraftShopping[9002].route, ForeverCraftShopping[9002].need = 3, { way = "trainer" }
+    check("companion: a recipe still to learn is named", #companion.Status(companion.Jobs(197)[2]).notes >= 1)
+    ForeverCraftShopping[9002].route, ForeverCraftShopping[9002].need = nil, nil
+
+    -- fold and unfold
+    local fold = panel.fold
+    local openHeight = panel:GetHeight()
+    step("companion: fold", function() fold:Click() end)
+    check("companion: folded to a slim header", panel:IsShown() and panel:GetHeight() < openHeight and #rowsOf() == 0,
+        panel:GetHeight())
+    check("companion: fold state is saved", ForeverCraftDB.planCompanionCollapsed == true)
+    step("companion: unfold", function() fold:Click() end)
+    check("companion: unfolded", panel:GetHeight() >= 150 and ids() == "9001,9002", ids())
+
+    -- other profession: the window follows the open profession
+    local realProfessions = Professions.GetProfessionInfo
+    Professions.GetProfessionInfo = function() return { professionID = 185, professionName = "Kochkunst" } end
+    step("companion: other profession", function() companion.Update() end)
+    check("companion: other profession shows its own entry only", ids() == "9003", ids())
+    Professions.GetProfessionInfo = function() return { professionID = 164, professionName = "Schmiedekunst" } end
+    step("companion: profession without plan", function() companion.Update() end)
+    check("companion: nothing planned -> hidden", not panel:IsShown())
+    Professions.GetProfessionInfo = realProfessions
+    step("companion: back", function() companion.Update() end)
+    check("companion: back to the first profession", panel:IsShown() and ids() == "9001,9002", ids())
+
+    -- last open crafts done: hidden
+    ForeverCraftShopping[9001], ForeverCraftShopping[9002] = nil, nil
+    step("companion: all done", function() addon.RefreshPlanViews() end)
+    check("companion: last open craft done -> window hidden", not panel:IsShown())
+    ForeverCraftShopping = savedPlan
+    step("companion: restore", function() addon.RefreshPlanViews() end)
+end
+
+-- 0.1.217: addon.ShowRecipe (navigation only) and the "go to recipe" button of the list ------------------
+do
+    local savedPlan = ForeverCraftShopping
+    ForeverCraftShopping = { [9001] = { items = { [2589] = 4 }, perCraft = { [2589] = 2 }, done = 0, target = 2,
+        professionID = 197, recipeName = "Runecloth Bag", output = 14046, outputCount = 1 },
+        [9003] = { items = { [2589] = 1 }, perCraft = { [2589] = 1 }, done = 0, target = 1, professionID = 164,
+        recipeName = "Blacksmith recipe", output = 1, outputCount = 1 } }
+    local keptLookup, keptCraft, keptOpen = C_TradeSkillUI.GetProfessionInfoByRecipeID, C_TradeSkillUI.CraftRecipe,
+        C_TradeSkillUI.OpenRecipe
+    local crafted, opened = 0, {}
+    C_TradeSkillUI.CraftRecipe = function() crafted = crafted + 1 end
+    C_TradeSkillUI.OpenRecipe = function(id) opened[#opened + 1] = id end
+    C_TradeSkillUI.GetProfessionInfoByRecipeID = function(id)
+        return { professionID = id == 9003 and 164 or 197, professionName = id == 9003 and "Schmiedekunst" or "Schneiderei" }
+    end
+    local before = #printed
+    local result
+    step("showrecipe: profession shown", function() result = addon.ShowRecipe(9001) end)
+    check("showrecipe: shown or opening, never a refusal", result == "shown" or result == "opened", result)
+    check("showrecipe: nothing crafted", crafted == 0)
+    check("showrecipe: no message for a plain navigation", #printed == before, printed[#printed])
+    step("showrecipe: profession not learned", function() result = addon.ShowRecipe(9003) end)
+    check("showrecipe: profession not learned -> refusal", result == "no_profession", result)
+    check("showrecipe: with a notice", printed[#printed] and printed[#printed]:find(L.pcNoProfession, 1, true) ~= nil,
+        printed[#printed])
+    step("showrecipe: unknown recipe", function() result = addon.ShowRecipe(nil) end)
+    check("showrecipe: no recipe ID", result == "recipe_unknown", result)
+    local inFight = InCombatLockdown
+    InCombatLockdown = function() return true end
+    step("showrecipe: combat", function() result = addon.ShowRecipe(9001) end)
+    InCombatLockdown = inFight
+    check("showrecipe: refused in combat", result == "combat", result)
+
+    -- the list's row: the button sits between the quantity controls and the remove button
+    step("list: crafts view", function()
+        addon.planTabs.select("crafts")
+        addon.OpenShopping("crafts")
+    end)
+    local row
+    for _, frame in ipairs(frames) do
+        if rawget(frame, "toRecipe") and rawget(frame, "remove") and frame:IsShown() and frame.id == 9001 then row = frame end
+    end
+    check("list: row has a go-to-recipe button", row ~= nil)
+    if row then
+        check("list: button label", row.toRecipe:GetText() == L.pcGoto, row.toRecipe:GetText())
+        local function anchor(frame) local pts = frame._state.points; return pts and pts[#pts] and pts[#pts][2] end
+        -- (the mock's GetPoint loses the anchor target of a control the list parked and restored, so only the
+        -- unparked quantity controls are checked here; the order remove > go to recipe > save is in createPlannedJobRow)
+        check("list: quantity controls sit left of it", anchor(row.save) == row.toRecipe)
+        check("list: the button knows the recipe ID", row.toRecipe.recipeID == 9001, row.toRecipe.recipeID)
+        check("list: the craft launcher is still its own control", row.craft ~= nil and row.craft ~= row.toRecipe)
+        local before2 = crafted
+        row.toRecipe:SetScript("PreClick", nil)
+        local post = row.toRecipe._state.scripts.PostClick and row.toRecipe._state.scripts.PostClick[1]
+        if post then post(row.toRecipe, "LeftButton", false) end
+        check("list: clicking it crafts nothing", crafted == before2)
+    end
+    C_TradeSkillUI.GetProfessionInfoByRecipeID, C_TradeSkillUI.CraftRecipe, C_TradeSkillUI.OpenRecipe =
+        keptLookup, keptCraft, keptOpen
+    ForeverCraftShopping = savedPlan
+    step("list: closed", function() addon.CloseForeverCraftOverlays() end)
+end
+
+-- 0.1.217: "Plan" adds the recipe and stays where it is (no jump to the list); the list opens from its own tab
+local pathBeforePlan = shownPath()
+step("plan button: recipe added, no change of view", function() planner.shopping:Click() end)
+check("plan button: stays on the recipe page", shownPath() == pathBeforePlan, shownPath())
+step("shopping list in the window", function()
+    for _, frame in ipairs(frames) do
+        if frame._state.parent == addon.shoppingTab and frame._state.scripts.OnClick then frame:Click() end
+    end
+end)
 check("sync: shopping list docked: the heading is the band title, no second title next to the arrows", shownPath() == "", shownPath())
 step("the game switches to cooking", function()
     shownID, shownName = 185, "Kochkunst"

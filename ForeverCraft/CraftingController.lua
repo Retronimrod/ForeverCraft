@@ -45,6 +45,8 @@ local nextToken = 0
 local listeners = {}
 local seenCasts, seenOrder = {}, {}
 
+local TAKE_PASSES = 3
+
 local function secret(value)
     return issecretvalue and issecretvalue(value)
 end
@@ -411,6 +413,13 @@ function craft.Evaluate()
     if order.craftable > 0 then
         order.choice = math.max(1, math.min(order.choice or order.craftable, order.craftable))
     end
+    -- The open quantity goes into the professions window's own quantity box (capped to what can be crafted
+    -- now); a few passes, because the window may reset the box while it finishes showing the recipe.
+    if not why and not order.manual and (order.takeQuantity or 0) > 0 and order.craftable > 0
+        and not env.castingSpell() then
+        order.takeQuantity = order.takeQuantity - 1
+        env.setQuantity(order.craftable)
+    end
     local new = why and S.ERROR or (state == S.INTERRUPTED and S.INTERRUPTED or S.READY)
     if new == state and (why or reason) == reason and previous ~= order.craftable then
         notify()
@@ -446,6 +455,7 @@ local function beginSeries(order, ownClick)
     order.route = env.routeOf(order.id)
     order.autoStop = ownClick and order.route ~= nil or nil
     order.dropped, order.excess, order.followed = nil, nil, nil
+    order.takeQuantity = nil
     -- a cast time measured earlier may be outdated by now
     order.castDuration = nil
 end
@@ -541,6 +551,7 @@ local function finishBatch()
     if open < 1 then
         setState(S.COMPLETED)
     else
+        order.takeQuantity = TAKE_PASSES
         setState(S.VALIDATING)
         craft.Evaluate()
     end
@@ -594,6 +605,7 @@ end
 -- The player clicked a recipe in the window's list: that choice stays.
 function craft.PlayerChose(recipeID)
     if job then job.browsing = recipeID ~= job.id or nil end
+    if job and recipeID ~= job.id then job.takeQuantity = nil end
 end
 
 -- Profession data arrived or changed.
@@ -684,6 +696,37 @@ local function openFor(order)
     order.requests, order.requestedAt = 1, order.generation
     local ok = env.openRecipe(order.id)
     craft.Log("Open recipe %s on click -> %s", tostring(order.id), tostring(ok))
+end
+
+-- Navigation only (the "go to recipe" buttons of the list and the companion window): selects the plan
+-- order of the recipe and shows it in the professions window, opening the profession first if needed.
+-- It never crafts: the craft buttons stay the only way to start a series, and nothing is counted here.
+-- -> "shown" | "opened" (the profession is still loading, the recipe follows) | "combat" | "busy"
+--    | "nothing_open" | "recipe_unknown" | "unlearned"
+function craft.Show(recipeID)
+    if not recipeID then return "recipe_unknown" end
+    if env.inCombat() then return "combat" end
+    if state == S.CRAFTING then return "busy" end
+    local planned = addon.GetPlanOpen(recipeID, plan() and plan()[recipeID]) or 0
+    if planned < 1 then return "nothing_open" end
+    local order = job
+    if not order or order.id ~= recipeID or order.kind == "intermediate"
+        or state == S.COMPLETED or state == S.ERROR and not order.reached then
+        local ok, why = craft.Select(recipeID)
+        if not ok then return why end
+        order = job
+        if not order then return "recipe_unknown" end
+    end
+    order.browsing, order.dropped, order.excess = nil, nil, nil
+    order.takeQuantity = TAKE_PASSES
+    local ready = craft.Ready(recipeID)
+    if ready then
+        local info = env.recipeInfo(recipeID)
+        if info.learned == false then return "unlearned" end
+    end
+    openFor(order)
+    craft.Evaluate()
+    return ready and "shown" or "opened"
 end
 
 -- Only from a click of the player. wanted: how many are still needed. options.goal: an

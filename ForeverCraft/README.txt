@@ -1,4 +1,4 @@
-ForeverCraft 0.1.216 – WoW Forever
+ForeverCraft 0.1.218 – WoW Forever
 
 Installation
 Den Ordner ForeverCraft aus der ZIP in Interface/AddOns deiner
@@ -41,7 +41,13 @@ Zwischenstufe. Wenn der Client nur gefilterte Rezepte bereitstellt, können
 Suche und Filter das Zwischenrezept ausblenden.
 
 Einkaufsliste
-Über „Planen“ übernimmst du das Rezept mit der geplanten Menge.
+Über „Planen“ übernimmst du das Rezept mit der geplanten Menge; du bleibst dabei
+in Beruf, Rezept, Rezeptliste, Suche und Filtern (die Schaltfläche bestätigt kurz
+mit „Eingeplant“). In der Herstellungs-Ansicht der Liste öffnet „Zum Rezept“ den
+Beruf und wählt das Rezept aus; hergestellt wird mit den Herstellen-Schaltflächen.
+Rechts am Berufsfenster zeigt das Begleitfenster „Geplante Herstellungen“ die
+offenen Einträge des geöffneten Berufs (nur eine Ansicht derselben Planung, mit
+„Zum Rezept“ je Eintrag, ein-/ausklappbar über die kleine Schaltfläche oben rechts).
 Erneutes Planen addiert die Menge zum offenen Auftrag dieses Rezepts;
 ein bereits abgeschlossener Auftrag beginnt wieder bei null. Die Liste
 summiert feste Reagenzien über alle Rezepte, zieht den Taschenbestand ab
@@ -85,14 +91,15 @@ Zielmenge zu bearbeiten, plane das Rezept mit der noch offenen Menge erneut.
 Herstellen aus der Planungsliste
 „Herstellen…“ öffnet bei Bedarf den passenden Beruf (ein Klick, weil das
 Öffnen eines Berufs eine geschützte Aktion ist) und wählt das Rezept aus.
-Über dem Herstellen-Button des Berufsfensters erscheint dann der Auftrag mit
-offener und tatsächlich herstellbarer Menge (laut Berufsfenster, inklusive
-Werkzeugen, Voraussetzungen und Abklingzeiten). Wähle die Menge mit [−] [+]
-und klicke „1 herstellen“ oder „N herstellen“ – die Herstellung selbst läuft
-über den Herstellen-Button des Spiels. Mehr als noch geplant ist, wird nie
-gestartet. Unterbrechungen (Bewegen, Abbrechen, fehlendes Material, Kampf)
-lassen die offene Menge unverändert. Verzauberungen werden nur vorbereitet:
-Ziel und Bestätigung erfolgen über die Schaltfläche des Spiels.
+Auf der Rezeptseite gibt es keinen eigenen Auftragskasten: Hergestellt wird nur mit
+den gewohnten Schaltflächen des Berufsfensters (Alle erstellen, Menge, Erstellen).
+Kommst du über „Zum Rezept“ (Einkaufsliste oder Begleitfenster), steht die offene
+Menge im Mengenfeld des Berufsfensters, begrenzt auf die aktuell herstellbare Menge
+(laut Berufsfenster, inklusive Werkzeugen, Voraussetzungen und Abklingzeiten). Jede
+bestätigte Herstellung wird der Planung angerechnet; mehr als noch geplant ist, wird
+von ForeverCraft nie gestartet. Unterbrechungen (Bewegen, Abbrechen, fehlendes
+Material, Kampf) lassen die offene Menge unverändert. Die Aufträge des geöffneten
+Berufs stehen im Begleitfenster „Geplante Herstellungen“ rechts am Berufsfenster.
 Ein Fortschrittsfenster zeigt den aktuellen Vorgang, die gestartete Serie und
 den gesamten Auftrag. Restzeiten sind Schätzungen.
 Unter Einstellungen > Allgemein > Crafting-Diagnose lässt sich ein

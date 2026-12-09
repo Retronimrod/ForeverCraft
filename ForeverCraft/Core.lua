@@ -1,7 +1,7 @@
 local addonName, addon = ...
 -- Fallback only; the real version always comes from the TOC so the two never drift apart.
 local getMetadata = C_AddOns and C_AddOns.GetAddOnMetadata
-local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.218"
+local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.219"
 local curseForgeProfile = "https://www.curseforge.com/members/nimri82/projects"
 local events = CreateFrame("Frame")
 local root, page, list, form, planner, settings
@@ -351,15 +351,17 @@ local function progressTrack(parent, height)
     return track, bar, text
 end
 
-local function visibleCraftCastBar()
-    local overlay = _G.OverlayPlayerCastingBarFrame
-    if overlay and overlay:IsVisible() then return overlay end
+-- The game's player cast bar, shown or not: the progress box replaces it, so it takes its place and stays there between
+-- the casts of a series (MiniGuide's cast bar module keeps the game's bar transparent meanwhile).
+local function craftCastBarSpot()
     local native = _G.PlayerCastingBarFrame or _G.CastingBarFrame
-    if native and native:IsVisible() then return native end
+    if native and native.GetCenter and native:GetCenter() then return native end
 end
 
 local function updateCraftProgress(self, elapsed)
     craft.CheckIdle()
+    -- the same watcher as the guide's: the game's bar stays down while this box shows the series
+    if addon.mini and addon.mini.castbar then addon.mini.castbar.update(elapsed) end
     local state = craft.GetState()
     local job = craft.GetJob()
     if state ~= CS.CRAFTING or not job then
@@ -369,15 +371,15 @@ local function updateCraftProgress(self, elapsed)
         return
     end
     self.linger = 0
-    local nativeBar = visibleCraftCastBar()
-    if nativeBar ~= self.castBarAnchor then
+    local spot = craftCastBarSpot()
+    if spot ~= self.castBarAnchor then
         self:ClearAllPoints()
-        if nativeBar then
-            self:SetPoint("BOTTOM", nativeBar, "TOP", 0, 8)
+        if spot then
+            self:SetPoint("BOTTOM", spot, "BOTTOM", 0, -4)
         else
             self:SetPoint("CENTER", UIParent, "CENTER", 0, -165)
         end
-        self.castBarAnchor = nativeBar
+        self.castBarAnchor = spot
     end
     local progress = craft.Progress()
     self.castBar:SetValue(progress.fraction or 0)
@@ -471,6 +473,7 @@ local function refreshCraftProgress()
     end
     progressFrame.footer:SetText(footer)
     progressFrame:Show()
+    if state == CS.CRAFTING and addon.mini and addon.mini.castbar then addon.mini.castbar.update(0) end
 end
 
 ------------------------------------------------------------------------------

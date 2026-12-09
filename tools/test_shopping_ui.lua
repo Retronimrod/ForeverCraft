@@ -778,7 +778,7 @@ do
                 UnitChannelInfo = function() end
                 castbar.update(0)
                 addon.tracker.pause(197, true)
-                check("cast bar: back when the route is paused", alpha == 1 and not castbar.hidden())
+                check("cast bar: down with a paused route too (the usual progress box shows the series)", alpha == 0 and castbar.hidden())
                 addon.tracker.pause(197, false)
                 castbar.update(0)
                 addon.mini.close()
@@ -1054,7 +1054,7 @@ do
                 addon.mini.close()
                 tick(0.1)
                 addon.tracker.pause(197, true)
-                check("closed: cast bar back when the route is paused", alpha == 1 and not castbar.hidden())
+                check("closed: cast bar stays down when the route is paused (the usual progress box shows it)", alpha == 0 and castbar.hidden())
                 addon.tracker.pause(197, false)
                 craft.Cancel("test")
                 castbar.release()
@@ -1649,6 +1649,50 @@ do
     step("companion: unfold", function() fold:Click() end)
     check("companion: unfolded", panel:GetHeight() >= 150 and ids() == "9001,9002", ids())
 
+    -- position: right of the professions window AND of its navigation rail, with a gap
+    do
+        local rail = rawget(professions, "ForeverCraftRail")
+        local keptRoot, keptRail = rawget(professions, "GetRight"), rail and rawget(rail, "GetRight")
+        rawset(professions, "GetRight", function() return 400 end)
+        if rail then rawset(rail, "GetRight", function() return 446 end) end
+        companion.Place()
+        local point = panel._state.points and panel._state.points[1]
+        check("companion position: top-left to the window's top-right", point ~= nil and point[1] == "TOPLEFT"
+            and point[3] == "TOPRIGHT")
+        check("companion position: behind the rail (46) plus a gap", rail == nil or point and point[4] == 46 + 14,
+            point and point[4])
+        check("companion position: the gap is more than before (8)", point and point[4] >= 14 + (rail and 46 or 0))
+        rawset(professions, "GetRight", keptRoot)
+        if rail then rawset(rail, "GetRight", keptRail) end
+        companion.Place()
+    end
+
+    -- close and reopen: stays closed until the handle opens it
+    do
+        local originalInfo = Professions.GetProfessionInfo
+        check("companion close: a close button with its own action", panel.closeButton ~= nil
+            and panel.closeButton:IsShown() ~= false)
+        step("companion close: click", function() panel.closeButton:Click() end)
+        check("companion close: window gone", not panel:IsShown() and companion.IsDismissed())
+        local handle = companion.handle
+        check("companion close: handle offered", handle ~= nil and handle:IsShown())
+        step("companion close: plan changes", function() addon.RefreshPlanViews() end)
+        step("companion close: update again", function() companion.Update() end)
+        check("companion close: does not come back by itself", not panel:IsShown() and handle:IsShown())
+        check("companion close: handle shows the number of open entries", handle.count:GetText() == "2",
+            handle.count:GetText())
+        step("companion close: reopen", function() handle:Click() end)
+        check("companion close: window back", panel:IsShown() and not handle:IsShown() and not companion.IsDismissed())
+        check("companion close: entries again", ids() == "9001,9002", ids())
+        step("companion close: close again", function() companion.Dismiss() end)
+        Professions.GetProfessionInfo = function() return { professionID = 164, professionName = "Schmiedekunst" } end
+        step("companion close: nothing planned", function() companion.Update() end)
+        check("companion close: no handle without open entries", not handle:IsShown())
+        Professions.GetProfessionInfo = originalInfo
+        step("companion close: back", function() companion.Open() end)
+        check("companion close: open again", panel:IsShown())
+    end
+
     -- other profession: the window follows the open profession
     local realProfessions = Professions.GetProfessionInfo
     Professions.GetProfessionInfo = function() return { professionID = 185, professionName = "Kochkunst" } end
@@ -1667,6 +1711,55 @@ do
     check("companion: last open craft done -> window hidden", not panel:IsShown())
     ForeverCraftShopping = savedPlan
     step("companion: restore", function() addon.RefreshPlanViews() end)
+end
+
+-- 0.1.219: a series of the controller outside any route (plan order): ForeverCraft's progress box shows it, so the game's
+-- cast bar stays down meanwhile (the guide's cast bar module, shared) -------------------------------------
+do
+    local craft = addon.craft
+    local castbar = addon.mini.castbar
+    local bar, alpha = CreateFrame("Frame"), 1
+    rawset(bar, "GetAlpha", function() return alpha end)
+    rawset(bar, "SetAlpha", function(_, value) alpha = value end)
+    rawset(bar, "isInEditMode", false)
+    local keptBar, keptChannel, keptJob, keptCrafting, keptCasting = PlayerCastingBarFrame, UnitChannelInfo, craft.GetJob,
+        craft.IsCrafting, craft.env.castingSpell
+    PlayerCastingBarFrame = bar
+    UnitChannelInfo = function() end
+    local crafting, job = true, { id = 9001 } -- no route
+    craft.GetJob, craft.IsCrafting = function() return job end, function() return crafting end
+    craft.env.castingSpell = function() return 9001 end
+    castbar.update(0)
+    check("plan series: the game's cast bar is down", alpha == 0 and castbar.hidden())
+    alpha = 1 -- the game's cast start
+    castbar.update(0.01)
+    check("plan series: stays down at the next cast", alpha == 0)
+    craft.env.castingSpell = function() return 8690 end
+    alpha = 1
+    castbar.update(0.01)
+    check("plan series: another spell shows its bar", alpha == 1 and not castbar.hidden())
+    craft.env.castingSpell = function() return 9001 end
+    castbar.update(0)
+    UnitChannelInfo = function() return "Fishing" end
+    castbar.update(0.01)
+    check("plan series: a channel shows its bar", alpha == 1 and not castbar.hidden())
+    UnitChannelInfo = function() end
+    castbar.update(0)
+    check("plan series: down again for the series", alpha == 0)
+    -- the series ends: the end of the last cast stays unseen shortly, then the bar is as before
+    crafting, craft.env.castingSpell = false, function() end
+    castbar.update(0.2)
+    check("plan series: still down right after the end", alpha == 0)
+    castbar.update(2)
+    check("plan series: bar given back", alpha == 1 and not castbar.hidden())
+    -- no order at all (a craft of the professions window): the game's bar is never touched
+    job, crafting = nil, true
+    alpha = 1
+    castbar.update(1)
+    check("no order: the game's cast bar is untouched", alpha == 1 and not castbar.hidden())
+    craft.GetJob, craft.IsCrafting, craft.env.castingSpell = keptJob, keptCrafting, keptCasting
+    UnitChannelInfo, PlayerCastingBarFrame = keptChannel, keptBar
+    castbar.release()
 end
 
 -- 0.1.217: addon.ShowRecipe (navigation only) and the "go to recipe" button of the list ------------------

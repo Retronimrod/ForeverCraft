@@ -410,12 +410,15 @@ mini.castbar = castbar
 local quiet, linger, recipe
 local before = {} -- bar -> alpha it had
 
--- The running series of an active route. -> recipe ID or nil, true if it may not linger
+-- The running series whose progress ForeverCraft shows itself: of an active route (the guide's card) or of any other
+-- order of the controller (the progress box of the craft views). A craft the controller knows nothing about
+-- (professions window, no order) keeps the game's bar. -> recipe ID or nil, true if it may not linger
 local function guideSeries()
     local craft = addon.craft
     local job = craft and craft.GetJob and craft.GetJob()
-    if not (job and active(job.route)) then return nil, true end
+    if not job then return nil, true end
     if craft.IsCrafting() then return job.id end
+    return nil
 end
 
 -- A cast or channel that is not the guide's: its bar belongs to the player.

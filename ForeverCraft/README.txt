@@ -1,4 +1,4 @@
-ForeverCraft 0.1.218 – WoW Forever
+ForeverCraft 0.1.219 – WoW Forever
 
 Installation
 Den Ordner ForeverCraft aus der ZIP in Interface/AddOns deiner
@@ -100,6 +100,11 @@ bestätigte Herstellung wird der Planung angerechnet; mehr als noch geplant ist,
 von ForeverCraft nie gestartet. Unterbrechungen (Bewegen, Abbrechen, fehlendes
 Material, Kampf) lassen die offene Menge unverändert. Die Aufträge des geöffneten
 Berufs stehen im Begleitfenster „Geplante Herstellungen“ rechts am Berufsfenster.
+Das Begleitfenster sitzt hinter der Navigationsleiste des Berufsfensters; mit dem
+Schließen-Knopf schließt du es für diese Sitzung, eine kleine Schaltfläche am Rand
+des Berufsfensters öffnet es wieder. Während einer Herstellungsserie ist die
+Castbar des Spiels ausgeblendet; stattdessen zeigt ForeverCraft seine Fortschrittsbox
+(wie in den Guides). Andere Zauber behalten ihre Castbar.
 Ein Fortschrittsfenster zeigt den aktuellen Vorgang, die gestartete Serie und
 den gesamten Auftrag. Restzeiten sind Schätzungen.
 Unter Einstellungen > Allgemein > Crafting-Diagnose lässt sich ein

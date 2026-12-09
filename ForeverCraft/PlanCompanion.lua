@@ -27,6 +27,9 @@ pcNotLearned = { "Recipe not learned yet", "Rezept noch nicht erlernt", "Recette
 pcNoProfession = { "This character does not know the profession of this recipe.", "Dieser Charakter beherrscht den Beruf dieses Rezepts nicht.", "Ce personnage ne connaît pas le métier de cette recette.", "Este personaje no conoce la profesión de esta receta.", "Este personagem não tem a profissão desta receita.", "Этот персонаж не владеет профессией этого рецепта.", "이 캐릭터는 이 제법의 전문 기술을 익히지 않았습니다.", "此角色不具備此配方的專業。", "Questo personaggio non conosce la professione di questa ricetta.", "该角色没有此配方所需的专业技能。" },
 pcPlanned = { "Planned", "Eingeplant", "Planifié", "Planificado", "Planejado", "В плане", "계획됨", "已計畫", "Pianificato", "已计划" },
 pcCollapse = { "Collapse", "Einklappen", "Réduire", "Contraer", "Recolher", "Свернуть", "접기", "收合", "Comprimi", "收起" },
+pcClose = { "Close", "Schließen", "Fermer", "Cerrar", "Fechar", "Закрыть", "닫기", "關閉", "Chiudi", "关闭" },
+pcCloseTip = { "Stays closed until you reopen it with the small button at the edge of the professions window.", "Bleibt geschlossen, bis du es mit der kleinen Schaltfläche am Rand des Berufsfensters wieder öffnest.", "Reste fermée jusqu'à ce que vous la rouvriez avec le petit bouton au bord de la fenêtre des métiers.", "Permanece cerrada hasta que la vuelvas a abrir con el pequeño botón en el borde de la ventana de profesiones.", "Permanece fechada até você reabri-la com o pequeno botão na borda da janela de profissões.", "Остаётся закрытым, пока вы не откроете его снова маленькой кнопкой у края окна профессий.", "전문 기술 창 가장자리의 작은 버튼으로 다시 열 때까지 닫혀 있습니다.", "會保持關閉，直到你用專業視窗邊緣的小按鈕再次開啟。", "Resta chiusa finché non la riapri con il piccolo pulsante sul bordo della finestra delle professioni.", "会保持关闭，直到你用专业窗口边缘的小按钮再次打开。" },
+pcOpen = { "Show planned crafts", "Geplante Herstellungen anzeigen", "Afficher les fabrications prévues", "Mostrar fabricaciones planificadas", "Mostrar criações planejadas", "Показать запланированное изготовление", "계획된 제작 보기", "顯示計畫製作", "Mostra fabbricazioni pianificate", "显示计划制作" },
 pcExpand = { "Expand", "Ausklappen", "Développer", "Expandir", "Expandir", "Развернуть", "펼치기", "展開", "Espandi", "展开" },
 }
 for key, values in pairs(texts) do
@@ -45,7 +48,7 @@ addon.strings.esMX = addon.strings.esMX or addon.strings.esES
 
 local function text(key) return addon.GetText()[key] or addon.strings.enUS[key] or key end
 
-local WIDTH, GAP, ROW_MIN = 380, 8, 58
+local WIDTH, GAP, ROW_MIN = 380, 14, 58
 local BUTTON_WIDTH, BUTTON_HEIGHT = 96, 22
 local COLLAPSED_HEIGHT = 58
 local GREEN, ORANGE, RED, BLUE = "7aed75", "ffbf61", "ff6a5a", "73bfff"
@@ -253,13 +256,28 @@ local function createPanel()
     addon.HideUnusedScrollbar(scroll)
     scroll:HookScript("OnSizeChanged", function(self) content:SetWidth(self:GetWidth()) end)
 
-    -- the client's close button would hide a window that comes back with the next plan change: it becomes the
-    -- quiet fold button instead
-    if panel.CloseButton then panel.CloseButton:Hide() end
+    -- the client's close button closes the window for this session (companion.Dismiss): it does not come back with
+    -- the next plan change, the small handle at the edge of the professions window opens it again
+    local close = panel.CloseButton
+    if not close then
+        close = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", 2, 2)
+    end
+    panel.closeButton = close
+    do
+        close:SetScript("OnClick", function() GameTooltip:Hide(); companion.Dismiss() end)
+        close:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(text("pcClose"))
+            GameTooltip:AddLine(text("pcCloseTip"), 1, 0.85, 0.64, true)
+            GameTooltip:Show()
+        end)
+        close:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     local fold = CreateFrame("Button", nil, panel)
     panel.fold = fold
     fold:SetSize(20, 20)
-    fold:SetPoint("TOPRIGHT", -8, -6)
+    fold:SetPoint("RIGHT", close, "LEFT", -2, 0)
     fold:SetFrameLevel(panel:GetFrameLevel() + 5)
     fold:SetHighlightTexture("Interface\\Buttons\\UI-PlusButton-Hilight", "ADD")
     fold:SetScript("OnClick", function()
@@ -281,7 +299,8 @@ local function createPanel()
         if elapsed < 0.25 then return end
         elapsed = 0
         local root = env and env.root
-        local now = root and ((root:GetLeft() or 0) + (root:GetRight() or 0) * 7 + (root:GetTop() or 0) * 13) or 0
+        local now = root and ((root:GetLeft() or 0) + (root:GetRight() or 0) * 7 + (root:GetTop() or 0) * 13
+            + companion.railExtra() * 17) or 0
         if now ~= signature then
             signature = now
             companion.Place()
@@ -298,22 +317,95 @@ local function createPanel()
     if addon.ui.windowStack then addon.ui.windowStack(panel) end
 end
 
--- Directly right of the professions window; on the left if the screen has no room on the right, and inside the
--- screen as the last resort (the client's clamp).
-function companion.Place()
+-- How far the navigation rail (the tabs at the right edge of the professions window) reaches beyond the window,
+-- measured, not assumed: the companion window and its handle start behind it.
+function companion.railExtra()
     local root = env and env.root
-    if not panel or not root or not root:IsShown() then return end
-    local rootScale, uiScale = root:GetEffectiveScale(), UIParent:GetEffectiveScale()
-    local scale = rootScale / uiScale
-    if scale > 0 and math.abs((panel:GetScale() or 1) - scale) > 0.001 then panel:SetScale(scale) end
+    local rail = root and root.ForeverCraftRail
+    if not (rail and rail:IsShown()) then return 0 end
+    local right, edge = rail:GetRight(), root:GetRight()
+    if not right or not edge then return 0 end
+    return math.max(0, right - edge)
+end
+
+local function windowScale()
+    local root = env.root
+    local scale = root:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    return scale > 0 and scale or 1
+end
+
+-- Right of the professions window and its navigation rail, with a gap; on the left if the screen has no room on the
+-- right, and inside the screen as the last resort (the client's clamp). frame: the window or its handle.
+local function placeAt(frame, width)
+    local root = env and env.root
+    if not frame or not root or not root:IsShown() then return end
+    local scale = windowScale()
+    if math.abs((frame:GetScale() or 1) - scale) > 0.001 then frame:SetScale(scale) end
+    local extra = companion.railExtra()
     local right, left = (root:GetRight() or 0) * scale, (root:GetLeft() or 0) * scale
-    local need = (WIDTH + GAP) * scale
-    panel:ClearAllPoints()
+    local need = (extra + GAP + width) * scale
+    frame:ClearAllPoints()
     if UIParent:GetWidth() - right >= need or left < need then
-        panel:SetPoint("TOPLEFT", root, "TOPRIGHT", GAP, 0)
+        frame:SetPoint("TOPLEFT", root, "TOPRIGHT", extra + GAP, 0)
     else
-        panel:SetPoint("TOPRIGHT", root, "TOPLEFT", -GAP, 0)
+        frame:SetPoint("TOPRIGHT", root, "TOPLEFT", -GAP, 0)
     end
+end
+
+function companion.Place()
+    placeAt(panel, WIDTH)
+    placeAt(companion.handle, 34)
+end
+
+-- The small button that opens the closed window again: only while the plan holds something for the open profession.
+local function showHandle(count)
+    local handle = companion.handle
+    if not handle then
+        handle = CreateFrame("Button", "ForeverCraftPlanCompanionHandle", UIParent, "BackdropTemplate")
+        companion.handle = handle
+        handle:SetSize(34, 40)
+        handle:SetFrameStrata("DIALOG")
+        handle:SetClampedToScreen(true)
+        handle:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
+            edgeSize = 10, insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        handle:SetBackdropColor(0.16, 0.11, 0.07, 0.96)
+        handle:SetBackdropBorderColor(0.78, 0.63, 0.41)
+        handle.icon = handle:CreateTexture(nil, "ARTWORK")
+        handle.icon:SetSize(22, 22)
+        handle.icon:SetPoint("TOP", 0, -5)
+        handle.icon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
+        handle.count = handle:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        handle.count:SetPoint("BOTTOM", 0, 4)
+        handle:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        handle:SetScript("OnClick", function() GameTooltip:Hide(); companion.Open() end)
+        handle:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(text("pcOpen"))
+            GameTooltip:Show()
+        end)
+        handle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        -- follows the professions window (and its rail) like the window itself
+        local elapsed, signature = 0, nil
+        handle:SetScript("OnUpdate", function(self, delta)
+            elapsed = elapsed + (delta or 0)
+            if elapsed < 0.25 then return end
+            elapsed = 0
+            local root = env and env.root
+            local now = root and ((root:GetLeft() or 0) + (root:GetRight() or 0) * 7 + (root:GetTop() or 0) * 13
+                + companion.railExtra() * 17) or 0
+            if now ~= signature then signature = now; placeAt(self, 34) end
+        end)
+    end
+    handle.count:SetText(tostring(count))
+    placeAt(handle, 34)
+    handle:Show()
+end
+
+local function hideHandle()
+    if companion.handle then companion.handle:Hide() end
 end
 
 local function render(jobs)
@@ -358,13 +450,34 @@ function companion.Update()
     local jobs = professionID and companion.Jobs(professionID) or {}
     if #jobs == 0 then
         if panel then panel:Hide() end
+        hideHandle()
         return
     end
+    if companion.dismissed then
+        -- closed by the player: it stays closed until the handle opens it again
+        if panel then panel:Hide() end
+        showHandle(#jobs)
+        return
+    end
+    hideHandle()
     if not panel then createPanel() end
     render(jobs)
     companion.Place()
     panel:Show()
 end
+
+-- Closed by the player for this session (not saved: a new session starts with the window).
+function companion.Dismiss()
+    companion.dismissed = true
+    companion.Update()
+end
+
+function companion.Open()
+    companion.dismissed = nil
+    companion.Update()
+end
+
+function companion.IsDismissed() return companion.dismissed == true end
 
 -- Debounced: a burst of bag, plan and window events is one update.
 function companion.Refresh()

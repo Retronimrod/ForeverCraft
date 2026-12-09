@@ -6,6 +6,15 @@ local _, addon = ...
 -- shows the English lines.
 -- luacheck: push max_line_length 400
 addon.changelog = {
+    { version = "0.1.219", date = "2026-12-09",
+        en = {
+            "Window \"Planned crafts\": placed clearly further right, behind the navigation rail of the professions window, with a small gap. It closes with its close button and stays closed; a small button at the edge of the professions window opens it again.",
+            "Crafting: the game's cast bar is hidden during a series and replaced by ForeverCraft's progress box (the same as in the guides); other spells keep their bar.",
+        },
+        de = {
+            "Fenster \"Geplante Herstellungen\": sitzt deutlich weiter rechts, hinter der Navigationsleiste des Berufsfensters, mit etwas Abstand. Es lässt sich mit der Schließen-Schaltfläche schließen und bleibt dann zu; eine kleine Schaltfläche am Rand des Berufsfensters öffnet es wieder.",
+            "Herstellen: Die Castbar des Spiels wird während einer Serie ausgeblendet und durch die Fortschrittsbox von ForeverCraft ersetzt (dieselbe wie in den Guides); andere Zauber behalten ihre Leiste.",
+        } },
     { version = "0.1.218", date = "2026-12-09",
         en = {
             "Recipe page: the extra order box below the recipe details is gone. Crafting is done only with the professions window's usual buttons (Create All, quantity, Create). When you come from the shopping list or the companion window, the open quantity is taken into the quantity box, limited to what can be crafted now; "

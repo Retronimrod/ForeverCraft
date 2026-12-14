@@ -524,10 +524,8 @@ if addon.craft and addon.craft.OnConfirmed then addon.craft.OnConfirmed(tracker.
 
 if CreateFrame then
     local events = CreateFrame("Frame")
-    for _, event in ipairs({ "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED",
-        "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED" }) do
-        events:RegisterEvent(event)
-    end
+    addon.modules.listen("guides", events, { "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED",
+        "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED" })
     events:SetScript("OnEvent", function(_, event)
         tracker.queue(event == "PLAYER_LOGIN" and 5 or 0.5)
     end)

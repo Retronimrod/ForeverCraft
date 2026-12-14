@@ -69,6 +69,7 @@ GetCursorInfo = function() return cursor and "item" or nil end
 ClearCursor = function() cursor = nil end
 
 local addon = { strings = { enUS = {} } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 addon.strings.deDE = {}
 addon.GetText = function() return addon.strings.deDE end
 local refreshed = 0

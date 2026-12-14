@@ -237,3 +237,23 @@ Rahmenebenen im Zusammenspiel mit Blizzard-Fenstern, Kampfsperre, das Verhalten 
 - Schaltfläche mit Icon: Gruppe Icon · 5 · Text, Textfeld so breit wie der Text und linksbündig am Icon, Gruppe zentriert (`ui.button`). Deaktiviert: hellgraue Schrift (0,72), sonst nur die Template-Abdunklung.
 - Fußleiste: Breiten nach Inhalt (12 Innenabstand), Höhe 28, Mitte per CENTER an der Leiste (ersetzt „gleiche Außenbreiten“ aus 0.1.214).
 - Header: angedockte Liste ohne Pfad (Titel im Kontextband); Mittellinie `addon.HeaderAxis`, Schließen mit RIGHT auf dieser Linie, Zahnrad links davon, Pfeile und Pfad auf derselben Linie.
+
+## 0.1.220 – Fenster, Module, Tooltips (gemeinsame Bausteine)
+- **Fensterverwaltung** (`Layout.lua`, `addon.windows`): jedes eigenständige Fenster wird mit `windows.attach(id, frame, opts)` angebunden (Ziehen am Fensterkörper, Speichern je Profil, Skalierung 70–150 % in 5-%-Schritten, Begrenzung auf den Bildschirm, „vom Spieler geschlossen“-Zustand). Neue Fenster werden in `windows.DECLARED` eingetragen und rufen `attach` – keine eigenen Ziehen-/Speichern-Lösungen mehr.
+- **Andocken:** nur Fenster mit `dockable = true`, die wirklich einem anderen Fenster folgen (Geplante Herstellungen, Händler-/AH-Liste). Das Kopfsymbol (Schloss) nutzt `Interface/Buttons/LockButton-*`, Tooltip aus `dockTip*`.
+- **Layout-Modus** (`LayoutEdit.lua`): nur Vorschau-Rahmen im ForeverCraft-Stil (Goldrahmen, dunkler Grund), Leiste oben mit Speichern/Abbrechen/Alles zurücksetzen/Sperre; echte Fenster werden währenddessen weggeräumt und danach wiederhergestellt.
+- **Einstellungsseiten** (`LayoutSettings.lua`): „Fenster & Layout“, „Module“, „Tooltips“ als eigene Kategorien; gleiche Formularbausteine (`addon.form`, `ui.button`), Gruppen mit `custom = "windows" | "modules" | "tooltips"`. Zeilen mit Hinweis/Tooltip, nicht verfügbare Zeilen gedimmt mit Grund.
+- **Texte:** neue Texte in `LayoutLocales.lua` (Englisch, Deutsch, plus die sechs Katalogsprachen für `tip_`/`row_`/`pageDesc_`); fehlende Schlüssel fallen auf Englisch zurück.
+
+## 0.1.222 – Auflösungsunabhängigkeit (verbindlich für neue Fenster)
+
+- Nur UI-Einheiten, nie physische Pixel. Größe eines Frames in seinen Einheiten, Position und Bildschirm in UIParent-Einheiten; Faktor ist die Frame-Skalierung. Kanten eines anderen Fensters vor dem Vergleich mit dessen Skalierung umrechnen.
+- Zurückgelesene Anker nie exakt vergleichen (Client rundet) und nie als Ausgangswert weiterrechnen (ReagentSpace.lua).
+- Fenstergröße beim Erzeugen ist die Entwurfsgröße, nicht vom Bildschirm abhängig; das Einpassen übernimmt Layout.lua (`effectiveScale`).
+- Größenänderbar nur, wenn der Inhalt an den Rändern verankert ist: `resize = { minB, minH, maxB, maxH }` in `windows.DECLARED`.
+- Blizzards Rezeptbereich wird nicht in einen eigenen Scrollbereich umgehängt; bei Platzmangel entfällt ForeverCrafts optionale Zeile.
+
+## 0.1.223 – Rezeptansicht: Höhe sparen
+
+- Eigene Zeilen im Blizzard-Rezeptbereich zuerst in freien Raum legen (hier: neben die Reagenzien-Überschrift); den Block des Spiels nur verschieben, wenn dort kein Platz ist (`ReagentSpace.placeRow`).
+- Beschreibung 460 statt 340 breit, solange das Details-Feld keinen Inhalt hat (`ReagentSpace.widenDescription`).

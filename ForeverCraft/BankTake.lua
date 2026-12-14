@@ -303,10 +303,8 @@ end
 
 if CreateFrame then
     local events = CreateFrame("Frame")
-    for _, event in ipairs({ "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "BANK_TABS_CHANGED",
-        "BAG_UPDATE_DELAYED" }) do
-        pcall(events.RegisterEvent, events, event)
-    end
+    addon.modules.listen("bank", events, { "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
+        "BANK_TABS_CHANGED", "BAG_UPDATE_DELAYED" })
     events:SetScript("OnEvent", function(_, event)
         if event == "BANKFRAME_CLOSED" then
             if job then C_Timer.After(0, function() if job then finish("bankTakeInterrupted") end end) end

@@ -60,6 +60,7 @@ ForeverCraftDB = {}
 ForeverCraftInventory = { version = 1, characters = {} }
 
 local addon = { strings = { enUS = {} } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 addon.strings.deDE = {}
 addon.GetText = function() return addon.strings.deDE end
 addon.HideUnusedScrollbar = function() end

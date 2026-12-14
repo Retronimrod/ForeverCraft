@@ -23,6 +23,7 @@ ForeverCraftDB = {}
 ForeverCraftInventory = { version = 1, characters = { ["Forever-Old"] = { name = "Old", bags = {} } } }
 
 local addon = { strings = { enUS = {} } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 addon.GetText = function() return addon.strings.enUS end
 local function load(name) assert(loadfile("ForeverCraft/" .. name .. ".lua"))("ForeverCraft", addon) end
 for _, name in ipairs({ "Materials", "Inventory", "SkillThresholdData", "RecipeSnapshot", "SkillScale",

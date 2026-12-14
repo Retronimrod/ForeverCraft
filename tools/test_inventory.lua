@@ -32,6 +32,7 @@ CreateFrame = function() return { RegisterEvent = function() end, SetScript = fu
 ForeverCraftDB = {}
 
 local addon = { strings = { enUS = { stockElsewhere = "Bank %d · others %d" } } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 addon.GetText = function() return addon.strings.enUS end
 assert(loadfile("ForeverCraft/Inventory.lua"))("ForeverCraft", addon)
 local inv = addon.inventory

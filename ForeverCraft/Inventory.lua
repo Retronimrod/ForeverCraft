@@ -276,13 +276,12 @@ end
 
 -- Stock tooltip: on which characters an item lies (bags/bank), plus the total.
 local function addStockLines(tooltip, link)
-    if not ForeverCraftDB or ForeverCraftDB.inventoryTooltip == false then return end
+    if not ForeverCraftDB or not addon.tooltipConfig.on("stock") then return end
     local itemID = C_Item.GetItemInfoInstant(link)
     local counts = itemID and inventory.counts(itemID)
     if not counts or not next(counts) then return end
     local characters, total = inventory.db().characters, 0
-    tooltip:AddLine(" ")
-    tooltip:AddLine(text("stockHeading"), 1, 0.82, 0)
+    local list = {}
     for _, key in ipairs(inventory.characterKeys()) do
         local entry = counts[key]
         if entry then
@@ -291,26 +290,30 @@ local function addStockLines(tooltip, link)
             if entry.bank > 0 then parts[#parts + 1] = text("stockBank"):format(entry.bank) end
             local character = characters[key]
             local r, g, b = inventory.classColor(character)
-            tooltip:AddDoubleLine("  " .. (character.name or key), table.concat(parts, " · "), r, g, b, 1, 1, 1)
+            list[#list + 1] = { left = "  " .. (character.name or key), right = table.concat(parts, " · "),
+                r = r, g = g, b = b, r2 = 1, g2 = 1, b2 = 1 }
             total = total + entry.bags + entry.bank
         end
     end
-    tooltip:AddDoubleLine("  " .. text("stockTotal"), tostring(total), 1, 0.82, 0, 1, 1, 1)
+    list[#list + 1] = { left = "  " .. text("stockTotal"), right = tostring(total), r = 1, g = 0.82, b = 0,
+        r2 = 1, g2 = 1, b2 = 1 }
+    addon.EmitTooltipLines(tooltip, "stockHeading", list)
 end
 
 if TooltipDataProcessor and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
         if (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip) or type(tooltip.GetItem) ~= "function" then return end
+        if not addon.tooltipConfig.blockOn() then return end
         local _, link = tooltip:GetItem()
         if link then addStockLines(tooltip, link) end
     end)
 end
 
 local events = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
-    "PLAYERBANKSLOTS_CHANGED", "BANK_TABS_CHANGED", "BAG_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY" }) do
-    pcall(events.RegisterEvent, events, event)
-end
+addon.modules.listen("bank", events, { "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
+    "PLAYERBANKSLOTS_CHANGED", "BANK_TABS_CHANGED", "BAG_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY" })
+-- switched on again while playing: the bags are read once, as at login
+addon.modules.hooks("bank", function() C_Timer.After(1, function() inventory.safe(inventory.scanBags) end) end)
 events:SetScript("OnEvent", function(_, event, arg)
     if event == "PLAYER_LOGIN" then
         inventory.db()

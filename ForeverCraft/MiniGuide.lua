@@ -417,6 +417,10 @@ local function guideSeries()
     local craft = addon.craft
     local job = craft and craft.GetJob and craft.GetJob()
     if not job then return nil, true end
+    -- the progress box is switched off: nothing of ForeverCraft shows this series, so the game's bar stays
+    if addon.modules and not addon.modules.enabled("castbox") and not (mini.Covers and mini.Covers(job)) then
+        return nil, true
+    end
     if craft.IsCrafting() then return job.id end
     return nil
 end
@@ -519,24 +523,35 @@ local function anchorAt(left, top)
     frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left / scale, top / scale)
 end
 
+-- Position and scale belong to the window manager (Layout.lua); what an older version saved here is taken over once
+-- and kept in step, so nothing is lost.
 local function place()
     if drag then return end
-    local saved = mini.settings()
-    local scale = saved.scale or 1
+    local saved, windows = mini.settings(), addon.windows
+    if not windows.hasPosition("miniGuide") and saved.left and saved.top then
+        windows.importLegacy("miniGuide", saved.left, saved.top)
+    end
+    -- the corner grip scales continuously and keeps its value here; the scale of the window manager is written here too
+    local scale = saved.scale or windows.ownScale("miniGuide") or windows.globalScale()
     frame:SetScale(scale)
-    if saved.left and saved.top then anchorAt(inside(saved.left, saved.top))
+    local left, top = windows.position("miniGuide")
+    if left and top then anchorAt(inside(left, top))
     else anchorAt(inside(UIParent:GetWidth() - WIDTH * scale - 60, UIParent:GetHeight() / 2 + 130)) end
 end
 
 local function remember()
     local saved, scale = mini.settings(), frame:GetScale()
-    if frame:GetLeft() then saved.left, saved.top = frame:GetLeft() * scale, frame:GetTop() * scale end
+    if frame:GetLeft() then
+        saved.left, saved.top = frame:GetLeft() * scale, frame:GetTop() * scale
+        addon.windows.setPosition("miniGuide", saved.left, saved.top)
+    end
 end
 
 local function dragMove()
     local x, y = cursor()
     local saved = mini.settings()
     saved.left, saved.top = inside(x + drag.x, y + drag.y)
+    addon.windows.setPosition("miniGuide", saved.left, saved.top)
     anchorAt(saved.left, saved.top)
 end
 
@@ -747,6 +762,12 @@ local function build()
         stopMove()
         addon.npcNav.hide("mini")
     end)
+    -- own drag code (the cursor keeps its distance to the corner); the manager adds scale, lock and the closed state
+    addon.windows.attach("miniGuide", frame, { customDrag = true, onPlace = function() place() end,
+        onScale = function(scale)
+            if addon.windows.ownScale("miniGuide") then mini.settings().scale = scale end
+            place()
+        end })
 
     -- header: profession and skill, the icons; the window is moved here
     local bar = CreateFrame("Frame", nil, frame)
@@ -1176,12 +1197,11 @@ end
 
 if CreateFrame then
     local events = CreateFrame("Frame")
-    for _, event in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED",
-        "PLAYER_REGEN_ENABLED", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE",
+    addon.modules.listen("guides", events, { "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "SKILL_LINES_CHANGED",
+        "NEW_RECIPE_LEARNED", "PLAYER_REGEN_ENABLED", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE",
+        "TRADE_SKILL_LIST_UPDATE",
         "TRADE_SKILL_DATA_SOURCE_CHANGED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MERCHANT_SHOW",
-        "MERCHANT_CLOSED", "ITEM_DATA_LOAD_RESULT", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED" }) do
-        pcall(events.RegisterEvent, events, event)
-    end
+        "MERCHANT_CLOSED", "ITEM_DATA_LOAD_RESULT", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED" })
     events:SetScript("OnEvent", function(_, event)
         if event == "PLAYER_REGEN_DISABLED" then
             -- the card's button leaves the window for the fight

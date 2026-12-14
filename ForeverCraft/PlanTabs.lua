@@ -660,17 +660,18 @@ end
 -- detached, so the row is an ordinary frame; they are attached again afterwards (best effort: a control the client
 -- still refuses stays parked and the row stays visible).
 local function guarded(row, work)
-    local held, controls = {}, {}
+    local controls = {}
     -- explicit appends: a table constructor with a nil first entry would end ipairs at once
     if row.make and row.make.craft then controls[#controls + 1] = row.make.craft end
     if row.craft then controls[#controls + 1] = row.craft end
     if row.toRecipe then controls[#controls + 1] = row.toRecipe end
     if row.use then controls[#controls + 1] = row.use end
     for _, control in ipairs(controls) do
-        if addon.DetachSecure and addon.DetachSecure(control) then held[#held + 1] = control end
+        if addon.DetachSecure then addon.DetachSecure(control) end
     end
     local ok, result = pcall(work)
-    for _, control in ipairs(held) do addon.AttachSecure(control) end
+    -- every control, not only the ones detached here: one an earlier attach was refused for is tried again
+    for _, control in ipairs(controls) do addon.AttachSecure(control) end
     if not ok then error(result, 0) end
     return result
 end

@@ -46,6 +46,7 @@ C_SpellBook = { IsSpellKnown = function() return spellKnown end }
 InCombatLockdown = function() return combat end
 
 local addon = { strings = { enUS = {}, deDE = {} } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 local function load(name) assert(loadfile("ForeverCraft/" .. name .. ".lua"))("ForeverCraft", addon) end
 load("DisenchantLocales")
 load("DisenchantModel")

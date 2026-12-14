@@ -30,6 +30,7 @@ GetMoneyString = function(v) return v .. "c" end
 GetLocale = function() return "deDE" end
 
 local addon = { strings = { enUS = {} } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 addon.strings.deDE = {}
 addon.GetText = function() return addon.strings.deDE end
 addon.RefreshPlanViews = function() end

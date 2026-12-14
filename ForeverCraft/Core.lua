@@ -1,11 +1,12 @@
 local addonName, addon = ...
 -- Fallback only; the real version always comes from the TOC so the two never drift apart.
 local getMetadata = C_AddOns and C_AddOns.GetAddOnMetadata
-local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.219"
+local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.223"
 local curseForgeProfile = "https://www.curseforge.com/members/nimri82/projects"
 local events = CreateFrame("Frame")
 local root, page, list, form, planner, settings
 local showSettings, refreshSettings, positionTab, railPending
+local hiddenByModule = setmetatable({}, { __mode = "k" })  -- tabs a switched-off module took off the rail
 local fitToWindow
 local queueLayout
 local originalWidth, originalListWidth, originalFormWidth, recipeBaseWidth
@@ -372,7 +373,9 @@ local function updateCraftProgress(self, elapsed)
     end
     self.linger = 0
     local spot = craftCastBarSpot()
-    if spot ~= self.castBarAnchor then
+    -- a place chosen in the layout editor replaces the one at the game's cast bar
+    if addon.windows.hasPosition("castbox") then spot = false end
+    if spot ~= self.castBarAnchor and spot ~= false then
         self:ClearAllPoints()
         if spot then
             self:SetPoint("BOTTOM", spot, "BOTTOM", 0, -4)
@@ -396,8 +399,8 @@ end
 local function refreshCraftProgress()
     local state = craft.GetState()
     local job = craft.GetJob()
-    -- the route card shows a series it started itself
-    if addon.mini and addon.mini.Covers(job) then
+    -- switched off in the settings: the game's own cast bar stays; the route card shows a series it started itself
+    if not addon.modules.enabled("castbox") or (addon.mini and addon.mini.Covers(job)) then
         if progressFrame then progressFrame:Hide() end
         return
     end
@@ -411,9 +414,20 @@ local function refreshCraftProgress()
         })
         progressFrame:SetBackdropColor(0.12, 0.085, 0.055, 0.98)
         progressFrame:SetBackdropBorderColor(0.78, 0.63, 0.41)
-        progressFrame:EnableMouse(false)
         progressFrame:SetPoint("CENTER", UIParent, "CENTER", 0, -165)
         progressFrame:SetFrameStrata("HIGH")
+        -- dragged directly or in the layout editor; until then it follows the game's cast bar. Locked positions let
+        -- the mouse through to the world again.
+        addon.windows.attach("castbox", progressFrame, { onPlace = function(left, top)
+            local scale = progressFrame:GetScale() or 1
+            progressFrame:ClearAllPoints()
+            if not (left and top) then
+                progressFrame.castBarAnchor = nil
+                progressFrame:SetPoint("CENTER", UIParent, "CENTER", 0, -165 / scale)
+                return
+            end
+            progressFrame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left / scale, top / scale)
+        end })
         progressFrame.title = label(progressFrame, "GameFontNormal", "")
         progressFrame.title:SetPoint("TOP", 0, -10)
         progressFrame.castLabel = label(progressFrame, "GameFontNormalSmall", "")
@@ -472,6 +486,7 @@ local function refreshCraftProgress()
         progressFrame.series:SetText(seriesText(craft.Progress()))
     end
     progressFrame.footer:SetText(footer)
+    progressFrame:EnableMouse(not addon.windows.isLocked())
     progressFrame:Show()
     if state == CS.CRAFTING and addon.mini and addon.mini.castbar then addon.mini.castbar.update(0) end
 end
@@ -699,6 +714,20 @@ function addon.PlanRecipe(recipeID, professionID)
     return true
 end
 
+-- Controls of a planned craft from right to left: remove, "go to recipe" (secure), save, quantity. The unprotected
+-- controls are anchored to the row with an offset computed from the width of the controls to their right (the
+-- navigation button fits its width to the text), so nothing is anchored to the protected button and the protected
+-- button is never re-anchored when its text changes.
+local JOB_TOP, JOB_EDGE, JOB_GAP, JOB_REMOVE = -8, 2, 4, 22
+local function placeJobControls(row)
+    local x = JOB_EDGE + JOB_REMOVE + JOB_GAP + (row.toRecipe:GetWidth() or 100) + JOB_GAP
+    row.save:ClearAllPoints()
+    row.save:SetPoint("TOPRIGHT", row, "TOPRIGHT", -x, JOB_TOP)
+    x = x + (row.save:GetWidth() or 76) + 25
+    row.target:ClearAllPoints()
+    row.target:SetPoint("TOPRIGHT", row, "TOPRIGHT", -x, JOB_TOP)
+end
+
 local function createPlannedJobRow(card, refresh)
     local row = CreateFrame("Frame", nil, card)
     row:SetHeight(68)
@@ -718,13 +747,14 @@ local function createPlannedJobRow(card, refresh)
     -- quantity controls, then "go to recipe", then remove: navigation only, crafting stays with row.craft below
     row.toRecipe = createLauncher(row, 100, true)
     row.toRecipe:SetHeight(22)
-    row.toRecipe:SetPoint("RIGHT", row.remove, "LEFT", -4, 0)
+    -- anchored to its own row only: the client refuses to anchor a protected frame to an unprotected sibling
+    -- ("Cannot anchor protected frames to regions"); the others follow its width in placeJobControls
+    row.toRecipe:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(JOB_EDGE + JOB_REMOVE + JOB_GAP), JOB_TOP)
     row.save = button(row, 76, "")
     row.save:SetHeight(22)
-    row.save:SetPoint("RIGHT", row.toRecipe, "LEFT", -4, 0)
     row.target = CreateFrame("EditBox", nil, row, "NumericInputSpinnerTemplate")
     row.target:SetSize(42, 22)
-    row.target:SetPoint("RIGHT", row.save, "LEFT", -25, 0)
+    placeJobControls(row)
     row.target:SetAutoFocus(false)
     row.target:SetMaxLetters(4)
     row.target.clampIfInputExceedsRange = true
@@ -779,6 +809,7 @@ local function updatePlannedJobRow(row, job, notes)
     if job.note then notes[#notes + 1] = job.note end
     row.save:SetText(L.planSave)
     row.toRecipe:SetText(craftText("pcGoto"))
+    placeJobControls(row)
     bindNavigator(row.toRecipe, job.id)
     local locked = craft.IsLocked(job.id)
     row.save:SetEnabled(not locked)
@@ -883,8 +914,13 @@ local function showShopping(dock)
         shell:SetClampedToScreen(true)
         shell:EnableMouse(true)
         shell:RegisterForDrag("LeftButton")
-        shell:SetScript("OnDragStart", shell.StartMoving)
-        shell:SetScript("OnDragStop", shell.StopMovingOrSizing)
+        addon.windows.attach("shopping", shell)
+        local sizing
+        shell:HookScript("OnSizeChanged", function()
+            if sizing or not shell:IsShown() then return end
+            sizing = true
+            C_Timer.After(0.05, function() sizing = false; refreshShopping() end)
+        end)
         shell:HookScript("OnHide", function()
             if shoppingWindow:GetParent() == shell then shoppingWindow:Hide() end
         end)
@@ -1090,26 +1126,6 @@ if addon.nav then
     addon.CloseForeverCraftOverlays = closeOverlays
 end
 
-local function reservePlannerSpace(reagents, clearance)
-    local point, relative, relativePoint, x, y = reagents:GetPoint(1)
-    if not point then return end
-    local prior = planner.reagentAnchor
-    local alreadyOffset = prior and point == prior.point and relative == prior.relative
-        and relativePoint == prior.relativePoint and x == prior.x and y == prior.y
-    if alreadyOffset and clearance == prior.clearance then return end
-
-    local nativeY = alreadyOffset and y + prior.clearance or y
-    local targetY = nativeY - clearance
-    planner.reagentAnchor = {
-        point = point, relative = relative, relativePoint = relativePoint,
-        x = x, y = targetY, clearance = clearance,
-    }
-    if y ~= targetY then
-        reagents:ClearAllPoints()
-        reagents:SetPoint(point, relative, relativePoint, x, targetY)
-    end
-end
-
 -- Combat only blocks the layout if the client actually treats the window as protected;
 -- in that case PLAYER_REGEN_ENABLED applies it right after the fight.
 local function layoutLocked()
@@ -1147,6 +1163,7 @@ local function refresh()
     end
     nativeQuantity = count
     local reagents = form.Reagents
+    addon.reagentSpace.widenDescription(form)
     local visible = id and reagents:IsShown() and not form.isInspection
     planner:SetShown(visible and true or false)
     if not visible then planner.skillScale:Hide() end
@@ -1159,14 +1176,19 @@ local function refresh()
         end
     end
     if not visible then
-        reservePlannerSpace(reagents, 0)
+        addon.reagentSpace.reserve(planner, reagents, 0)
         return
     end
     local showScale = ForeverCraftDB.showSkillScale ~= false and not form.isRecraft
         and addon.UpdateSkillScale(planner.skillScale, recipe, Professions.GetProfessionInfo())
+    -- label, spinner with its two buttons, info icon and Plan button
+    local rowNeed = planner.quantity:GetStringWidth() + 34 + 40 + addon.ui.theme.button.compact + 31
+        + planner.shopping:GetWidth()
+    local plain, scaled = addon.reagentSpace.placeRow(planner, planner.skillScale, form, reagents, rowNeed)
+    if showScale and not addon.reagentSpace.fits(planner, form, reagents, scaled) then showScale = false end
     planner.skillScale:SetShown(showScale and true or false)
 
-    reservePlannerSpace(reagents, showScale and 60 or 26)
+    addon.reagentSpace.reserve(planner, reagents, showScale and scaled or plain)
 
     local right, left = form:GetRight(), planner:GetLeft()
     if right and left then
@@ -1663,7 +1685,6 @@ local function attach()
     -- one horizontal row of control height: label, minus/plus, amount, info icon and Plan button share the middle
     -- line (the centre stays where the 18-high row had it)
     planner:SetSize(230, addon.ui.theme.button.height)
-    planner:SetPoint("BOTTOMLEFT", form.Reagents, "TOPLEFT", 0, 5)
     planner:SetFrameLevel(form:GetFrameLevel() + 12)
     planner.skillScale = addon.CreateSkillScale(form, planner)
     planner:Hide()
@@ -1801,10 +1822,23 @@ local function attach()
             for _, professionTab in ipairs(root.rightProfessionTabs) do
                 if professionTab:IsShown() then professions[#professions + 1] = professionTab end
             end
-            local disenchantTab = addon.disenchantTab and addon.disenchantTab:IsShown() and addon.disenchantTab or nil
-            addon.ui.layoutRail(root, { { root.ProfessionsOverviewTab, addon.guideTab }, professions,
-                { disenchantTab, shoppingTab }, { bankTab, financeTab } })
+            -- the tab of a module that is switched off leaves the rail (and its window closes, Layout.lua)
+            local function gated(tab, module)
+                if not tab then return nil end
+                if not addon.modules.enabled(module) then
+                    if tab:IsShown() then hiddenByModule[tab] = true tab:Hide() end
+                    return nil
+                end
+                if hiddenByModule[tab] then hiddenByModule[tab] = nil tab:Show() end
+                return tab
+            end
+            local disenchantTab = gated(addon.disenchantTab, "disenchant")
+            if disenchantTab and not disenchantTab:IsShown() then disenchantTab = nil end
+            addon.ui.layoutRail(root, { { root.ProfessionsOverviewTab, gated(addon.guideTab, "guides") }, professions,
+                { disenchantTab, gated(shoppingTab, "shopping") },
+                { gated(bankTab, "bank"), gated(financeTab, "finance") } })
         end
+        addon.ModulesChanged = function() if positionTab then positionTab() end end
         if root.RefreshRightTabs then hooksecurefunc(root, "RefreshRightTabs", positionTab) end
         local function onNativeTabMouseUp(nativeTab, mouseButton)
             if mouseButton ~= "LeftButton" then return end
@@ -1962,6 +1996,8 @@ local function attach()
         root.BookPage:HookScript("OnShow", function() C_Timer.After(0, addon.PaintOverviewCards) end)
     end
     if form.UpdateAllSlots then hooksecurefunc(form, "UpdateAllSlots", queue) end
+    -- the game sets its own description width again on every rewrite of the text
+    if form.UpdateRecipeDescription then hooksecurefunc(form, "UpdateRecipeDescription", queue) end
     -- Native layout can briefly restore its original widths during a profession switch.
     -- Reapply ours before the next render rather than waiting for the queued refresh.
     if root.ApplyDesiredWidth then hooksecurefunc(root, "ApplyDesiredWidth", nativeLayoutChanged) end
@@ -1980,6 +2016,14 @@ local function attach()
     if addon.AttachGearUpgrades then addon.AttachGearUpgrades(root, page, list, form) end
     localize()
     queueLayout()
+end
+
+-- The parts of the professions window the layout report measures (LayoutDiag.lua).
+function addon.ProfessionLayoutFrames()
+    if not root then return end
+    return { root = root, list = list, form = form, description = form.Description, planner = planner,
+        skillScale = planner and planner.skillScale, reagents = form.Reagents, optional = form.OptionalReagents,
+        create = page.CreateButton, rail = root.ForeverCraftRail }
 end
 
 local function pickupShoppingMacro()
@@ -2033,8 +2077,7 @@ local function showCraftLog()
         frame:SetMovable(true)
         frame:EnableMouse(true)
         frame:RegisterForDrag("LeftButton")
-        frame:SetScript("OnDragStart", frame.StartMoving)
-        frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+        addon.windows.attach("craftLog", frame)
         frame.hint = label(frame, "GameFontHighlightSmall", "")
         frame.hint:SetPoint("TOPLEFT", 64, -36)
         local inset = box(frame, 10, 10)
@@ -2054,6 +2097,9 @@ local function showCraftLog()
             if user and frame.content then self:SetText(frame.content) end
         end)
         scroll:SetScrollChild(text)
+        scroll:HookScript("OnSizeChanged", function(_, width)
+            if width and width > 0 then text:SetWidth(width) end
+        end)
         frame.text = text
         frame.selectAll = button(frame, 150, "")
         frame.selectAll:SetPoint("BOTTOMLEFT", 12, 12)
@@ -2088,7 +2134,9 @@ end
 -- Pages are grouped into categories (left column of the settings window); the order inside a category is the order
 -- here. Every option keeps the key it always had in ForeverCraftDB, so saved settings carry over unchanged.
 local settingCategories = {
-    { id = "ui", title = "catUI" }, { id = "craft", title = "catCraft" }, { id = "prices", title = "catPrices" },
+    { id = "ui", title = "catUI" }, { id = "windows", title = "catWindows" }, { id = "modules", title = "catModules" },
+    { id = "tooltips", title = "catTooltips" }, { id = "craft", title = "catCraft" },
+    { id = "prices", title = "catPrices" },
     { id = "bank", title = "catBank" }, { id = "data", title = "catData" }, { id = "help", title = "catHelp" },
 }
 
@@ -2101,11 +2149,22 @@ local settingPages = {
         }},
         { title = "language", language = true, scope = "account" },
     }},
+    { title = "settingsWindows", cat = "windows", groups = {
+        { title = "settingsWindowsGroup", detail = "settingsWindowsDetail", custom = "windows" },
+    }},
+    { title = "settingsModules", cat = "modules", groups = {
+        { title = "settingsModulesGroup", detail = "settingsModulesDetail", custom = "modules" },
+    }},
+    { title = "settingsTooltips", cat = "tooltips", groups = {
+        { title = "settingsTooltipsGroup", detail = "settingsTooltipsDetail", custom = "tooltips" },
+        { title = "settingsEconomyDetail", detail = "settingsEconomyDetailHint", economyModifier = true, options = {
+            { key = "economyDetailAlways", label = "settingsEconomyAlways", defaultOff = true },
+        }},
+    }},
     { title = "gearSettings", cat = "ui", groups = {
         { title = "gearSettingsGroup", detail = "gearSettingsDetail", gearProfile = true, scope = "character",
         options = {
             { key = "gearArrows", label = "gearOptArrows" },
-            { key = "gearTooltip", label = "gearOptTooltip" },
         }},
     }},
     { title = "sideShopping", cat = "ui", groups = {
@@ -2132,29 +2191,15 @@ local settingPages = {
         { title = "settingsPriceOrder", priceChain = true, scope = "account", detail = "settingsPriceOrderDetail" },
     }},
     { title = "settingsEconomy", cat = "prices", groups = {
+        -- the lines of the item tooltip are chosen on the Tooltips page (TooltipConfig.lua)
         { title = "settingsEconomyGeneral", options = {
-            { key = "economyTooltip", label = "settingsEconomyEnable" },
-            { key = "economyShowVendor", label = "settingsEconomyVendor" },
-            { key = "economyShowAuction", label = "settingsEconomyAuction" },
-            { key = "economyShowNet", label = "settingsEconomyNet" },
-            { key = "economyShowDisenchant", label = "settingsEconomyDisenchant" },
-            { key = "economyShowRecommendation", label = "settingsEconomyRecommendation" },
-            { key = "economyShowUpside", label = "settingsEconomyUpside" },
             { key = "economyLogDisenchant", label = "settingsEconomyLogToggle" },
-        }},
-        { title = "settingsEconomyDetail", detail = "settingsEconomyDetailHint", economyModifier = true, options = {
-            { key = "economyShowBreakdown", label = "settingsEconomyBreakdown" },
-            { key = "economyShowIcons", label = "settingsEconomyIcons" },
-            { key = "economyShowSource", label = "settingsEconomySource" },
-            { key = "economyShowAge", label = "settingsEconomyAge" },
-            { key = "economyDetailAlways", label = "settingsEconomyAlways", defaultOff = true },
         }},
     }},
     { title = "settingsBank", cat = "bank", groups = {
         { title = "settingsBankTracking", detail = "settingsBankDetail", bankActions = true, options = {
             { key = "bankTracking", label = "settingsBankCapture" },
             { key = "inventoryTracking", label = "settingsInventoryCapture" },
-            { key = "inventoryTooltip", label = "settingsInventoryTooltip" },
             { key = "shoppingCrossCharacter", label = "settingsShoppingStock" },
         }},
     }},
@@ -2200,6 +2245,8 @@ local MODULE_ICONS = addon.ui.ICONS
 local settingIcons = {
     general = MODULE_ICONS.settings, gearSettings = "Interface/Icons/INV_Chest_Plate16",
     sideShopping = MODULE_ICONS.shopping, settingsFishing = "Interface/Icons/Trade_Fishing",
+    settingsWindows = MODULE_ICONS.miniGuide, settingsModules = MODULE_ICONS.settings,
+    settingsTooltips = "Interface/Icons/INV_Misc_Note_01",
     settingsMarket = MODULE_ICONS.auctionHouse, settingsEconomy = "Interface/Icons/INV_Misc_Note_01",
     settingsBank = MODULE_ICONS.bank, settingsFinance = MODULE_ICONS.finance,
     settingsOffers = MODULE_ICONS.offers, settingsDiagnostics = "Interface/Icons/INV_Misc_Wrench_01",
@@ -2247,6 +2294,8 @@ local function relayoutPage(view)
     view.panel:SetHeight(view.height)
     return view.height
 end
+
+addon.ApplySetting = applySetting
 
 -- the pages live in one scrolling area: only the chosen one is shown and the scroll child takes its height
 local function selectSettingsPage(index)
@@ -2350,8 +2399,8 @@ local function buildSettings()
     settings = CreateFrame("Frame", nil, UIParent, "PortraitFrameTemplate")
     settings:Hide()
     addon.AddSettingsGear(settings)
-    local screenWidth, screenHeight = UIParent:GetSize()
-    settings:SetSize(math.min(900, screenWidth - 60), math.min(620, screenHeight - 60))
+    -- the design size; a screen too small for it shows the window smaller (Layout.lua), a larger one gives it back
+    settings:SetSize(900, 620)
     settings:SetPoint("CENTER")
     -- Above every other ForeverCraft window, as one piece: windows of the same strata and level are drawn
     -- child by child, so the rows and buttons of the side shopping list (DIALOG) showed through the settings.
@@ -2366,8 +2415,7 @@ local function buildSettings()
     settings:SetMovable(true)
     settings:EnableMouse(true)
     settings:RegisterForDrag("LeftButton")
-    settings:SetScript("OnDragStart", settings.StartMoving)
-    settings:SetScript("OnDragStop", settings.StopMovingOrSizing)
+    addon.windows.attach("settings", settings)
     settings:HookScript("OnShow", function()
         GameTooltip:Hide()
         addon.SetFishingSettingsOpen(true)
@@ -2519,6 +2567,10 @@ local function buildSettings()
                     group = group }
             end
 
+            if group.custom then
+                addon.layoutSettings.build(group.custom, { F = F, ui = ui, panel = panel, add = add,
+                    refresh = function() refreshSettings() end })
+            end
             if group.language then
                 dropdown("language", { labelKey = "language", options = function()
                     local entries = {}
@@ -2946,6 +2998,20 @@ showSettings = function(first)
     if not first and addon.intro then addon.intro.maybeOffer() end
 end
 
+-- how the windows are opened on purpose (settings table, slash commands); each one only opens what it shows
+do
+    local windows = addon.windows
+    windows.setOpener("ledger", function() addon.ledger.show("bank") end)
+    windows.setOpener("shopping", function() addon.OpenShopping() end)
+    windows.setOpener("craftLog", showCraftLog)
+    windows.setOpener("settings", function() showSettings(false) end)
+    windows.setOpener("intro", function() addon.intro.open(true) end)
+    windows.setOpener("offers", function() addon.offerUI.open() end)
+    windows.setOpener("gearEditor", function() addon.gearUI.ShowEditor() end)
+    windows.setOpener("fishingLog", function() addon.OpenFishingLog() end)
+    windows.setOpener("planCompanion", function() addon.planCompanion.Open() end)
+end
+
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -2993,8 +3059,13 @@ events:SetScript("OnEvent", function(_, event, name)
     local side = openSideEvents[event]
     if side then
         local key = side == "merchant" and "merchantList" or "auctionList"
+        -- a new visit forgets that the player closed the list at the last one
+        addon.windows.newContext("sideShopping")
         C_Timer.After(0, function()
-            if ForeverCraftDB[key] ~= false and addon.OpenSideShopping(side) then refreshShopping() end
+            if ForeverCraftDB[key] ~= false and addon.modules.enabled(side)
+                and addon.windows.mayAutoOpen("sideShopping") and addon.OpenSideShopping(side) then
+                refreshShopping()
+            end
         end)
         return
     end
@@ -3022,10 +3093,12 @@ events:SetScript("OnEvent", function(_, event, name)
         if ForeverCraftDB.wide == nil then ForeverCraftDB.wide = true end
         ForeverCraftDB.language = ForeverCraftDB.language or "auto"
         ForeverCraftGear = type(ForeverCraftGear) == "table" and ForeverCraftGear or {}
+        -- the module switches of the saved profile take effect now: a module that is off never starts
+        addon.modules.init()
     elseif event == "PLAYER_LOGIN" then
         -- No shopping-list rebuild at login: every way to see the list (window, side panel, rail) builds it when it
         -- opens. The 30 s ticker only keeps a list that is on screen current (transit entries run out by time).
-        C_Timer.NewTicker(30, function()
+        addon.modules.ticker("shopping", 30, function()
             local sideShown = addon.SideShoppingShown and addon.SideShoppingShown()
             if (shoppingWindow and shoppingWindow:IsShown()) or sideShown then refreshShopping() end
         end)
@@ -3074,8 +3147,21 @@ if addon.nav then
 end
 
 SLASH_FOREVERCRAFT1 = "/forevercraft"
-SlashCmdList.FOREVERCRAFT = function()
-    if settings and settings:IsShown() then settings:Hide() else showSettings(false) end
+-- /forevercraft: the settings; layout: the layout mode; reset: windows back to default; diag: layout report
+SlashCmdList.FOREVERCRAFT = function(message)
+    local word = (message or ""):lower():match("^%s*(%S*)")
+    if word == "diag" then
+        addon.layoutDiag.show()
+    elseif word == "layout" then
+        addon.layoutEdit.start()
+    elseif word == "reset" then
+        addon.windows.resetLayout()
+        print("ForeverCraft: " .. addon.windows.text("layoutResetDone"))
+    elseif settings and settings:IsShown() then
+        settings:Hide()
+    else
+        showSettings(false)
+    end
 end
 
 

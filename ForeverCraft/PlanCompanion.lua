@@ -292,6 +292,49 @@ local function createPanel()
     end)
     fold:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    -- docked (follows the professions window) or free (stays where the player put it): one click switches
+    local dock = CreateFrame("Button", nil, panel)
+    panel.dock = dock
+    dock:SetSize(18, 18)
+    dock:SetPoint("RIGHT", fold, "LEFT", -2, 0)
+    dock:SetFrameLevel(panel:GetFrameLevel() + 5)
+    dock.icon = dock:CreateTexture(nil, "ARTWORK")
+    dock.icon:SetAllPoints()
+    dock:SetHighlightTexture("Interface/Buttons/ButtonHilight-Square", "ADD")
+    function dock.Refresh()
+        dock.icon:SetTexture(addon.windows.isDocked("planCompanion") and "Interface/Buttons/LockButton-Locked-Up"
+            or "Interface/Buttons/LockButton-Unlocked-Up")
+    end
+    dock:SetScript("OnClick", function()
+        addon.windows.setDocked("planCompanion", not addon.windows.isDocked("planCompanion"))
+        dock.Refresh()
+        GameTooltip:Hide()
+    end)
+    dock:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        local docked = addon.windows.isDocked("planCompanion")
+        GameTooltip:SetText(addon.windows.text(docked and "dockTipDocked" or "dockTipFree"))
+        GameTooltip:AddLine(addon.windows.text(docked and "dockTipDockedHint" or "dockTipFreeHint"),
+            1, 0.85, 0.64, true)
+        GameTooltip:Show()
+    end)
+    dock:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    dock.Refresh()
+    -- the window manager moves, scales and clamps it; docked it follows the professions window (companion.Place)
+    addon.windows.attach("planCompanion", panel, {
+        onScale = function() companion.Place() end,
+        onPlace = function(left, top)
+            if left and top then
+                local scale = panel:GetScale() or 1
+                panel:ClearAllPoints()
+                panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left / scale, top / scale)
+            else
+                companion.Place()
+            end
+        end,
+        onDock = function() dock.Refresh(); companion.Place() end,
+    })
+
     -- follows the professions window when it is moved, and a second time a second later while a cooldown runs
     local elapsed, signature = 0, nil
     panel:SetScript("OnUpdate", function(self, delta)
@@ -336,25 +379,37 @@ end
 
 -- Right of the professions window and its navigation rail, with a gap; on the left if the screen has no room on the
 -- right, and inside the screen as the last resort (the client's clamp). frame: the window or its handle.
-local function placeAt(frame, width)
+local function placeAt(frame, width, free)
     local root = env and env.root
     if not frame or not root or not root:IsShown() then return end
-    local scale = windowScale()
+    -- docked: the scale of the professions window times the player's own scale; free: the player's scale alone
+    local host = windowScale()
+    local scale = (free and 1 or host) * addon.windows.effectiveScale("planCompanion", frame)
     if math.abs((frame:GetScale() or 1) - scale) > 0.001 then frame:SetScale(scale) end
+    if free then return end
     local extra = companion.railExtra()
-    local right, left = (root:GetRight() or 0) * scale, (root:GetLeft() or 0) * scale
-    local need = (extra + GAP + width) * scale
+    -- the window's edges and the rail are in the units of the professions window; offsets of the anchored frame are
+    -- in its own units. Both are brought to screen units (UIParent) before they are compared.
+    local right, left = (root:GetRight() or 0) * host, (root:GetLeft() or 0) * host
+    local need = extra * host + (GAP + width) * scale
     frame:ClearAllPoints()
     if UIParent:GetWidth() - right >= need or left < need then
-        frame:SetPoint("TOPLEFT", root, "TOPRIGHT", extra + GAP, 0)
+        frame:SetPoint("TOPLEFT", root, "TOPRIGHT", extra * host / scale + GAP, 0)
     else
         frame:SetPoint("TOPRIGHT", root, "TOPLEFT", -GAP, 0)
     end
 end
 
 function companion.Place()
-    placeAt(panel, WIDTH)
+    local free = not addon.windows.isDocked("planCompanion")
+    placeAt(panel, WIDTH, free)
     placeAt(companion.handle, 34)
+    if free and panel and addon.windows.hasPosition("planCompanion") and not panel.freePlaced then
+        panel.freePlaced = true
+        addon.windows.apply("planCompanion")
+    elseif not free and panel then
+        panel.freePlaced = nil
+    end
 end
 
 -- The small button that opens the closed window again: only while the plan holds something for the open profession.
@@ -453,7 +508,13 @@ function companion.Update()
         hideHandle()
         return
     end
-    if companion.dismissed then
+    -- the module off: no window and no handle; the auto-open switch off: only the handle
+    if not addon.modules.enabled("planner") then
+        if panel then panel:Hide() end
+        hideHandle()
+        return
+    end
+    if companion.dismissed or ForeverCraftDB.planCompanion == false then
         -- closed by the player: it stays closed until the handle opens it again
         if panel then panel:Hide() end
         showHandle(#jobs)
@@ -500,3 +561,6 @@ function companion.Attach(root, functions)
 end
 
 function companion.Panel() return panel end
+
+-- switching the planned-crafts module off closes the window and the handle; on again brings them back if a plan exists
+addon.modules.hooks("planner", function() companion.Refresh() end, function() companion.Update() end)

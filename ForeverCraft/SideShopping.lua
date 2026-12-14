@@ -301,11 +301,9 @@ addon.SearchAuction = searchAuction
 
 if CreateFrame then
     local events = CreateFrame("Frame")
-    for _, event in ipairs({ "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_RECEIVED",
+    addon.modules.listen("auction", events, { "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_RECEIVED",
         "COMMODITY_SEARCH_RESULTS_ADDED", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",
-        "ITEM_KEY_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }) do
-        pcall(events.RegisterEvent, events, event)
-    end
+        "ITEM_KEY_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" })
     events:SetScript("OnEvent", function(_, event, arg)
         if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
             addon.AuctionResults(arg)
@@ -592,13 +590,12 @@ local function createPanel()
     if panel.SetResizeBounds then panel:SetResizeBounds(MIN_WIDTH, MIN_HEIGHT, 700, 900) end
     panel:RegisterForDrag("LeftButton")
     panel:SetScript("OnDragStart", panel.StartMoving)
+    -- the position belongs to the window manager (Layout.lua); the size stays here
     local function remember()
         panel:StopMovingOrSizing()
         local place = saved()
-        place.left, place.top = panel:GetLeft(), panel:GetTop()
         place.width, place.height = panel:GetWidth(), panel:GetHeight()
     end
-    panel:SetScript("OnDragStop", remember)
 
     local inset = CreateFrame("Frame", nil, panel)
     inset:SetPoint("TOPLEFT", 8, -51)
@@ -647,6 +644,26 @@ local function createPanel()
     panel.inset = inset
     -- one complete window in front or behind the other addon windows (see ui.windowStack)
     if addon.ui and addon.ui.windowStack then addon.ui.windowStack(panel) end
+    -- docked: beside the merchant / auction house window; free: where the player put it (window manager)
+    addon.windows.attach("sideShopping", panel, { onPlace = function(left, top)
+        panel:ClearAllPoints()
+        if left and top then
+            local scale = panel:GetScale() or 1
+            panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left / scale, top / scale)
+            return
+        end
+        local owner = host
+        if not owner then panel:SetPoint("CENTER") return end
+        local ownerScale = owner:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        local right = (owner:GetRight() or 0) * ownerScale
+        local ownerLeft = (owner:GetLeft() or 0) * ownerScale
+        local need = (panel:GetWidth() + 8) * (panel:GetScale() or 1)
+        if UIParent:GetWidth() - right < need and ownerLeft > UIParent:GetWidth() - right then
+            panel:SetPoint("TOPRIGHT", owner, "TOPLEFT", -8, 0)
+        else
+            panel:SetPoint("TOPLEFT", owner, "TOPRIGHT", 8, 0)
+        end
+    end })
     if addon.auctionScan and addon.ActionButton then
         local footer = addon.auctionScan.buildFooter(panel)
         panel.scanFooter = footer
@@ -685,20 +702,13 @@ function addon.OpenSideShopping(kind)
     panel.status:SetText("")
     local place = saved()
     panel:SetSize(math.max(MIN_WIDTH, place.width or PANEL_WIDTH), math.max(MIN_HEIGHT, place.height or PANEL_HEIGHT))
-    panel:ClearAllPoints()
-    if place.left and place.top then
-        panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", place.left, place.top)
-    else
-        local ownerScale = owner:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        local right = (owner:GetRight() or 0) * ownerScale
-        local left = (owner:GetLeft() or 0) * ownerScale
-        if UIParent:GetWidth() - right < panel:GetWidth() + 8 and left > UIParent:GetWidth() - right then
-            panel:SetPoint("TOPRIGHT", owner, "TOPLEFT", -8, 0)
-        else
-            panel:SetPoint("TOPLEFT", owner, "TOPRIGHT", 8, 0)
-        end
+    -- a position kept by an older version becomes the free position of the layout, once
+    if place.left and place.top and not place.layoutMigrated then
+        place.layoutMigrated = true
+        addon.windows.importLegacy("sideShopping", place.left, place.top)
     end
     applyMode(kind)
+    addon.windows.apply("sideShopping")
     panel:Show()
     return true
 end
@@ -707,3 +717,7 @@ function addon.CloseSideShopping(kind)
     if panel and mode == kind then panel:Hide() end
     if kind == "merchant" then StaticPopup_Hide("FOREVERCRAFT_CONFIRM_MERCHANT_BUY") end
 end
+
+-- switching the merchant or auction house integration off closes its list at once
+addon.modules.hooks("merchant", nil, function() addon.CloseSideShopping("merchant") end)
+addon.modules.hooks("auction", nil, function() addon.CloseSideShopping("auction") end)

@@ -14,6 +14,7 @@ exclude_files = {
 -- Blizzard-WoW-API, Lua-Erweiterungen und optionale Fremd-Addons (AucAdvanced/Auctionator),
 -- die dieses Addon lesend verwendet.
 read_globals = {
+    "UIErrorsFrame",
     "IsModifiedClick", "HandleModifiedItemClick",
     "ACCEPT", "AuctionHouseFrame", "AuctionHouseFrameMixin", "ITEM_DISENCHANT_ANY_SKILL", "ITEM_DISENCHANT_MIN_SKILL", "ITEM_DISENCHANT_NOT_DISENCHANTABLE", "AucAdvanced", "GetChannelList", "IsInGuild", "SendChatMessage", "C_ChatInfo", "UnitGUID", "AuctionHouseFrameDisplayMode", "Auctionator", "BuyMerchantItem",
     "CANCEL", "C_AddOns", "C_Bank", "GetNormalizedRealmName", "MenuResponse", "UNKNOWNOBJECT", "UnitFullName", "AutoLootMailItem", "C_AuctionHouse", "C_QuestLog", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetSendMailMoney", "GetSendMailPrice", "IsTradeskillTrainer", "RepairAllItems", "SendMail", "TakeInboxMoney", "CLASS_ICON_TCOORDS", "GetRealmName", "ITEM_QUALITY_COLORS", "PanelTemplates_DeselectTab", "PanelTemplates_SelectTab", "PanelTemplates_SetNumTabs", "PanelTemplates_TabResize", "PanelTemplates_SetTab", "RAID_CLASS_COLORS", "UISpecialFrames", "UnitClass", "UnitLevel", "UnitName", "tinsert", "unpack", "C_Browser", "C_CVar", "C_Container", "C_Item", "C_MerchantFrame", "C_Spell",

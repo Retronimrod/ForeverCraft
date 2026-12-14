@@ -20,6 +20,7 @@ local addon = { inventory = {
     currentKey = function() return "PvE-Nimri" end,
     db = function() return { characters = { ["PvE-Nimri"] = { name = "Nimri" }, ["PvE-Twink"] = { name = "Twink" } } } end,
 } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 assert(loadfile("ForeverCraft/Finance.lua"))("ForeverCraft", addon)
 local f = addon.finance
 local function fire(event, ...) handler(nil, event, ...) end

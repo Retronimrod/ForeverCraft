@@ -1419,8 +1419,7 @@ end
 
 if CreateFrame then
     local events = CreateFrame("Frame")
-    events:RegisterEvent("MERCHANT_SHOW")
-    events:RegisterEvent("MERCHANT_UPDATE")
+    addon.modules.listen("shopping", events, { "MERCHANT_SHOW", "MERCHANT_UPDATE" })
     events:SetScript("OnEvent", recordMerchant)
 end
 if addon.recipeBook then addon.recipeBook.onChange(planner.invalidate) end

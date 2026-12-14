@@ -55,6 +55,7 @@ ForeverCraftInventory = { version = 1, characters = {
 } }
 
 local addon = { strings = { enUS = {} } }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 addon.GetText = function() return addon.strings.deDE end
 addon.HeaderTitle = function(v) return v end
 addon.HideUnusedScrollbar = function() end

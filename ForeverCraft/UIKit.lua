@@ -1518,7 +1518,9 @@ holder:SetScript("OnEvent", function(_, event)
         if event == "PLAYER_REGEN_DISABLED" then
             if not parked[control] then park(control) end
         elseif parked[control] then
-            restore(control, parked[control])
+            -- guarded: a control the client still refuses to attach stays parked (hidden, harmless) and is tried
+            -- again with the next layout; an error here would stop the restore of every later control
+            addon.AttachSecure(control)
         end
     end
 end)

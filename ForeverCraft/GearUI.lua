@@ -36,7 +36,7 @@ end
 local function settingsDB() return ForeverCraftDB or {} end
 local function filterOn() return settingsDB().gearFilter == true end
 local function arrowsOn() return settingsDB().gearArrows ~= false end
-local function tooltipOn() return settingsDB().gearTooltip ~= false end
+local function tooltipOn() return addon.tooltipConfig.blockOn() and addon.tooltipConfig.on("gear") end
 
 local function getItemLink(itemID)
     return C_Item and C_Item.GetItemInfo and select(2, C_Item.GetItemInfo(itemID)) or nil
@@ -636,7 +636,7 @@ function gearUI.AddComparison(tooltip, itemID)
     local result = gear.Result(itemID)
     if not result or result.status == "notgear" then return end
     tooltip:AddLine(" ")
-    tooltip:AddLine(t("gearTooltipTitle"), 1, 0.82, 0)
+    if addon.tooltipConfig.heading() then tooltip:AddLine(t("gearTooltipTitle"), 1, 0.82, 0) end
     if result.status == "pending" then
         tooltip:AddLine(t("gearPending"), 0.6, 0.6, 0.6)
         return
@@ -875,8 +875,7 @@ local function buildEditor()
     editor:SetMovable(true)
     editor:EnableMouse(true)
     editor:RegisterForDrag("LeftButton")
-    editor:SetScript("OnDragStart", editor.StartMoving)
-    editor:SetScript("OnDragStop", editor.StopMovingOrSizing)
+    addon.windows.attach("gearEditor", editor)
     editor.hint = editor:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     editor.hint:SetPoint("TOPLEFT", 64, -32)
     editor.hint:SetPoint("TOPRIGHT", -16, -32)

@@ -408,10 +408,11 @@ local windowEvents = {
     LOOT_OPENED = { "loot", true }, LOOT_CLOSED = { "loot", false },
     TRADE_CLOSED = { "trade", false }, TRAINER_CLOSED = { "trainer", false },
 }
-for event in pairs(windowEvents) do pcall(events.RegisterEvent, events, event) end
-for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "QUEST_TURNED_IN", "CHAT_MSG_MONEY",
-    "TRADE_SHOW", "TRAINER_SHOW", "CONFIRM_TALENT_WIPE", "PLAYER_LOGOUT" }) do
-    pcall(events.RegisterEvent, events, event)
+do
+    local list = { "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "QUEST_TURNED_IN", "CHAT_MSG_MONEY",
+        "TRADE_SHOW", "TRAINER_SHOW", "CONFIRM_TALENT_WIPE", "PLAYER_LOGOUT" }
+    for event in pairs(windowEvents) do list[#list + 1] = event end
+    addon.modules.listen("finance", events, list)
 end
 
 local hooked, snapshotQueued
@@ -494,4 +495,4 @@ events:SetScript("OnEvent", function(_, event, ...)
         finance.snapshot()
     end
 end)
-C_Timer.NewTicker(1800, function() finance.snapshot() end)
+addon.modules.ticker("finance", 1800, function() finance.snapshot() end)

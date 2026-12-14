@@ -664,11 +664,9 @@ local function detectKind()
 end
 
 local frame = CreateFrame("Frame")
-for _, event in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE",
+addon.modules.listen("scanner", frame, { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE",
     "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
-    "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" }) do
-    pcall(frame.RegisterEvent, frame, event)
-end
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" })
 frame:SetScript("OnEvent", function(_, event, arg)
     if event ~= "REPLICATE_ITEM_LIST_UPDATE" then trace(event .. " " .. tostring(arg)) end
     if event == "AUCTION_HOUSE_SHOW" then

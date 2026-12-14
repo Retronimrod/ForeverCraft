@@ -28,7 +28,9 @@ TooltipDataProcessor = { AddTooltipPostCall = function(_, callback) itemTooltip 
 Enum = { TooltipDataType = { Item = 0 }, BagIndex = {}, CraftingReagentType = { Basic = 1 } }
 ForeverCraftDB = {}
 
+IsShiftKeyDown, IsControlKeyDown, IsAltKeyDown = function() return false end, function() return false end, function() return false end
 local addon = {}
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 local function load(name) assert(loadfile("ForeverCraft/" .. name .. ".lua"))("ForeverCraft", addon) end
 for _, name in ipairs({ "Locale", "ClientLocales", "CraftLocales", "GearLocales", "CollectionLocales", "GuideLocales",
     "PlanLocales", "ForeverDataLocales", "Prices", "Materials", "PlanTabs", "GuideModel", "EconomyTooltip" }) do

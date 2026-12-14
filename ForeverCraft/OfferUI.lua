@@ -206,8 +206,7 @@ local function send(message, kind)
 end
 
 local echo = CreateFrame("Frame", "ForeverCraftOfferEcho")
-echo:RegisterEvent("CHAT_MSG_CHANNEL")
-echo:RegisterEvent("CHAT_MSG_GUILD")
+addon.modules.listen("offers", echo, { "CHAT_MSG_CHANNEL", "CHAT_MSG_GUILD" })
 -- Own message in the chat? The sender is recognised by GUID (12th event argument), the name is
 -- only a fallback; the text is compared by its visible content (links come back re-encoded).
 local function isMe(author, guid)
@@ -505,8 +504,7 @@ end
 local function buildWindow()
     local window = CreateFrame("Frame", "ForeverCraftOfferWindow", UIParent, "PortraitFrameTemplate")
     UI.window = window
-    local _, screenHeight = UIParent:GetSize()
-    window:SetSize(940, math.min(660, screenHeight - 60))
+    window:SetSize(940, 660)
     if addon.nav then addon.nav.brand(window) end
     window:SetPoint("CENTER")
     window:SetFrameStrata("DIALOG")
@@ -514,8 +512,7 @@ local function buildWindow()
     window:SetMovable(true)
     window:EnableMouse(true)
     window:RegisterForDrag("LeftButton")
-    window:SetScript("OnDragStart", window.StartMoving)
-    window:SetScript("OnDragStop", window.StopMovingOrSizing)
+    addon.windows.attach("offers", window)
     addon.ui.brandPortrait(window)
     tinsert(UISpecialFrames, "ForeverCraftOfferWindow")
     window.professionRows = {}
@@ -868,9 +865,8 @@ end
 
 local scanQueued
 local scanner = CreateFrame("Frame")
-for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED", "NEW_RECIPE_LEARNED" }) do
-    scanner:RegisterEvent(event)
-end
+addon.modules.listen("offers", scanner, { "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE",
+    "TRADE_SKILL_DATA_SOURCE_CHANGED", "NEW_RECIPE_LEARNED" })
 scanner:SetScript("OnEvent", function()
     if scanQueued then return end
     scanQueued = true
@@ -898,8 +894,7 @@ end
 local function buildRecipeWindow()
     local frame = CreateFrame("Frame", "ForeverCraftOfferRecipes", UIParent, "PortraitFrameTemplate")
     UI.recipeWindow = frame
-    local _, screenHeight = UIParent:GetSize()
-    frame:SetSize(560, math.min(620, screenHeight - 60))
+    frame:SetSize(560, 620)
     if addon.nav then addon.nav.brand(frame) end
     frame:SetPoint("CENTER", 120, 0)
     frame:SetFrameStrata("DIALOG")
@@ -908,8 +903,7 @@ local function buildRecipeWindow()
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    addon.windows.attach("offerRecipes", frame)
     addon.ui.brandPortrait(frame)
     tinsert(UISpecialFrames, "ForeverCraftOfferRecipes")
     frame.collapsed = {}
@@ -1427,7 +1421,7 @@ function addon.AttachOfferButtons(column)
     UI.configButton, UI.postButton = configure, post
     -- Channel availability changes when entering or leaving a city.
     local watcher = CreateFrame("Frame")
-    for _, event in ipairs({ "CHANNEL_UI_UPDATE", "ZONE_CHANGED_NEW_AREA" }) do pcall(watcher.RegisterEvent, watcher, event) end
+    addon.modules.listen("offers", watcher, { "CHANNEL_UI_UPDATE", "ZONE_CHANGED_NEW_AREA" })
     watcher:SetScript("OnEvent", function() if post:IsVisible() then UI.refreshPanel() end end)
     UI.refreshPanel()
 end

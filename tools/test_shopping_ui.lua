@@ -77,11 +77,21 @@ local function object(kind)
     function methods.HasFocus() return false end
     function methods.GetAttribute(_, key) return state["attribute" .. key] end
     function methods.SetAttribute(_, key, v) state["attribute" .. key] = v end
-    function methods.IsProtected() return false end
+    function methods.IsProtected() return state.secure == true end
     function methods.IsObjectType() return true end
     function methods.GetID() return state.id or 0 end
-    function methods.GetPoint() return "TOPLEFT", nil, "TOPLEFT", 0, 0 end
-    function methods.GetNumPoints() return 1 end
+    -- the anchors really set (0.1.221: the secure-control restore reads them back); without any: the old fixed point
+    local function normalized(entry)
+        local point, relative, relPoint, x, y = entry[1], entry[2], entry[3], entry[4], entry[5]
+        if type(relative) ~= "table" then relative, relPoint, x, y = state.parent, point, relative, relPoint end
+        return point, relative, relPoint or point, x or 0, y or 0
+    end
+    function methods.GetPoint(_, index)
+        local entry = state.points and state.points[index or 1]
+        if not entry then return "TOPLEFT", nil, "TOPLEFT", 0, 0 end
+        return normalized(entry)
+    end
+    function methods.GetNumPoints() return state.points and #state.points > 0 and #state.points or 1 end
     -- PROTECTED_CONTENT (regression test of 0.1.211): the client refuses to anchor a frame that contains a secure control
     -- to an unprotected frame ("Cannot anchor protected frames to regions"); applied to the rows of the list's content.
     local function hasSecureChild(self)
@@ -100,6 +110,12 @@ local function object(kind)
         local relative = select(2, ...)
         if PROTECTED_CONTENT and state.parent == PROTECTED_CONTENT and type(relative) == "table" and not relative._state.secure
             and hasSecureChild(self) then
+            error("Action[SetPoint] failed because[Cannot anchor protected frames to regions]", 2)
+        end
+        -- 0.1.221, the rule of the client for every protected (secure) control: it is anchored to its own parent or to
+        -- another protected frame, never to an unprotected sibling, a region or a frame of another branch
+        if state.secure and type(relative) == "table" and relative ~= state.parent and not relative._state.secure
+            and relative ~= UIParent then
             error("Action[SetPoint] failed because[Cannot anchor protected frames to regions]", 2)
         end
         state.points = state.points or {}
@@ -201,6 +217,7 @@ local realPrint = print
 print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
 
 local addon = {}
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 local toc = assert(io.open("ForeverCraft/ForeverCraft_Forever.toc"))
 local files = {}
 for line in toc:lines() do
@@ -556,6 +573,7 @@ do
         for _, wanted in ipairs({ 1, 1.06, 0.7, 1.6 }) do
             local settings = addon.mini.settings()
             settings.scale, settings.left, settings.top = wanted, 500, 700
+            addon.windows.resetPosition("miniGuide")   -- the old saved place is taken over once, as after an update
             addon.mini.open(197)
             check("move " .. wanted .. ": anchored top left", point[1] == "TOPLEFT" and point[2] == "BOTTOMLEFT")
             cursorX, cursorY, pressed = 620, 690, true
@@ -581,6 +599,7 @@ do
         end
         local settings = addon.mini.settings()
         settings.scale, settings.left, settings.top = 1, 500, 700
+        addon.windows.resetPosition("miniGuide")
         addon.mini.open(197)
         cursorX, cursorY, pressed = 600, 690, true
         window._run(window, "OnDragStart")
@@ -763,6 +782,16 @@ do
                 UnitChannelInfo = function() end
                 castbar.update(0)
                 check("cast bar: transparent during a guide series", alpha == 0 and bar:IsShown())
+                do -- 0.1.222: without the progress box (module off) the game's bar is not hidden for other series
+                    local keptCovers = addon.mini.Covers
+                    addon.mini.Covers = function() return false end
+                    addon.modules.set("castbox", false)
+                    castbar.update(0)
+                    check("cast bar: box switched off, the game's bar is back", alpha == 1 and not castbar.hidden())
+                    addon.modules.set("castbox", true)
+                    addon.mini.Covers = keptCovers
+                    castbar.update(0)
+                end
                 alpha = 1 -- Blizzard's cast start
                 castbar.update(0.01)
                 check("cast bar: stays down at the next cast", alpha == 0)
@@ -1662,6 +1691,14 @@ do
         check("companion position: behind the rail (46) plus a gap", rail == nil or point and point[4] == 46 + 14,
             point and point[4])
         check("companion position: the gap is more than before (8)", point and point[4] >= 14 + (rail and 46 or 0))
+        -- 0.1.222: with the player's own scale the offset is converted into the window's own units, so the rail
+        -- stays uncovered
+        addon.windows.setScale("planCompanion", 1.25)
+        companion.Place()
+        point = panel._state.points and panel._state.points[1]
+        check("companion position: scaled window still behind the rail", rail == nil
+            or point and math.abs(point[4] - (46 / 1.25 + 14)) < 0.01, point and point[4])
+        addon.windows.resetScale("planCompanion")
         rawset(professions, "GetRight", keptRoot)
         if rail then rawset(rail, "GetRight", keptRail) end
         companion.Place()
@@ -1810,7 +1847,13 @@ do
         local function anchor(frame) local pts = frame._state.points; return pts and pts[#pts] and pts[#pts][2] end
         -- (the mock's GetPoint loses the anchor target of a control the list parked and restored, so only the
         -- unparked quantity controls are checked here; the order remove > go to recipe > save is in createPlannedJobRow)
-        check("list: quantity controls sit left of it", anchor(row.save) == row.toRecipe)
+        -- 0.1.221: nothing is anchored to the protected button; the order remove > go to recipe > save > quantity is
+        -- kept by offsets from the row's right edge
+        local function offset(frame) local pts = frame._state.points; return pts and pts[#pts] and -pts[#pts][4] end
+        check("list: quantity controls sit left of it", anchor(row.save) == row and anchor(row.target) == row
+            and offset(row.toRecipe) < offset(row.save) and offset(row.save) < offset(row.target),
+            tostring(offset(row.toRecipe)) .. "/" .. tostring(offset(row.save)) .. "/" .. tostring(offset(row.target)))
+        check("list: the protected button is anchored to its row only", anchor(row.toRecipe) == row)
         check("list: the button knows the recipe ID", row.toRecipe.recipeID == 9001, row.toRecipe.recipeID)
         check("list: the craft launcher is still its own control", row.craft ~= nil and row.craft ~= row.toRecipe)
         local before2 = crafted
@@ -1818,6 +1861,53 @@ do
         local post = row.toRecipe._state.scripts.PostClick and row.toRecipe._state.scripts.PostClick[1]
         if post then post(row.toRecipe, "LeftButton", false) end
         check("list: clicking it crafts nothing", crafted == before2)
+
+        -- Regression (0.1.221): "Cannot anchor protected frames to regions" at UIKit restore (go-to-recipe button of a
+        -- planned craft, recipe 18401): the button was anchored to the unprotected remove button; after combat the
+        -- restore re-applied that anchor and failed, and the error stopped the restore of every later control.
+        local launch = row.toRecipe
+        check("secure anchor: the mock refuses an unprotected sibling as anchor (rule of the client)",
+            not pcall(launch.SetPoint, launch, "RIGHT", row.remove, "LEFT", -4, 0))
+        check("secure anchor: the mock refuses a region as anchor",
+            not pcall(launch.SetPoint, launch, "RIGHT", row.name, "LEFT", -4, 0) or row.name._state.secure)
+        check("secure anchor: its own row and another protected frame are allowed",
+            pcall(launch.SetPoint, launch, "TOPRIGHT", row, "TOPRIGHT", -28, -8) and pcall(row.craft.SetPoint, row.craft, "RIGHT", launch, "LEFT", 0, 0))
+        launch._state.points, row.craft._state.points = { { "TOPRIGHT", row, "TOPRIGHT", -28, -8 } }, { { "BOTTOMRIGHT", -2, 4 } }
+        local function inRow(control) return control:GetParent() == row end
+        local failures = #errors
+        InCombatLockdown = function() return true end
+        event("PLAYER_REGEN_DISABLED")
+        check("secure anchor: combat parks the launchers", not inRow(launch) and not inRow(row.craft))
+        InCombatLockdown = function() return false end
+        event("PLAYER_REGEN_ENABLED")
+        check("secure anchor: after combat the launchers are back in the row", inRow(launch) and inRow(row.craft))
+        check("secure anchor: after combat no Lua error", #errors == failures, errors[#errors])
+        local _, relativeTo = launch:GetPoint(1)
+        check("secure anchor: restored anchor names the row", relativeTo == row, tostring(relativeTo))
+        -- a control the client refuses stays parked, hidden and harmless; the other controls are still restored
+        local stray = CreateFrame("Button", nil, row, "SecureActionButtonTemplate")
+        addon.RegisterSecureControl(stray)
+        local sibling = CreateFrame("Button", nil, row)
+        stray._state.points = { { "RIGHT", sibling, "LEFT", -4, 0 } }
+        InCombatLockdown = function() return true end
+        event("PLAYER_REGEN_DISABLED")
+        InCombatLockdown = function() return false end
+        failures = #errors
+        event("PLAYER_REGEN_ENABLED")
+        check("secure anchor: a refused control does not raise", #errors == failures, errors[#errors])
+        check("secure anchor: a refused control stays parked", not inRow(stray))
+        check("secure anchor: the others are restored", inRow(launch) and inRow(row.craft))
+
+        -- dynamic width: the unprotected controls follow the width of the button, the button is never re-anchored
+        for _, width in ipairs({ 80, 100, 143, 210 }) do
+            launch:SetWidth(width)
+            addon.planTabs.select("crafts")
+            step("list: width " .. width, function() addon.OpenShopping("crafts") end)
+            local saveAt = -row.save._state.points[#row.save._state.points][4]
+            check("secure anchor: width " .. width .. " moves the save button", saveAt == 2 + 22 + 4 + launch:GetWidth() + 4,
+                saveAt .. " vs " .. launch:GetWidth())
+            check("secure anchor: width " .. width .. " keeps the launcher in its row", inRow(launch) and anchor(launch) == row)
+        end
     end
     C_TradeSkillUI.GetProfessionInfoByRecipeID, C_TradeSkillUI.CraftRecipe, C_TradeSkillUI.OpenRecipe =
         keptLookup, keptCraft, keptOpen
@@ -2331,7 +2421,7 @@ do
         and ui.close ~= nil and tostring(ui.version:GetText()):match("^ForeverCraft v") ~= nil, tostring(ui.version:GetText()))
     local navCount = 0
     for _ in pairs(ui.nav) do navCount = navCount + 1 end
-    check("settings: eleven pages in six categories", navCount == 11 and #ui.headings == 6, navCount)
+    check("settings: fourteen pages in nine categories", navCount == 14 and #ui.headings == 9, navCount)
     check("settings: buttons carry the page names", ui.nav[1].label:GetText() == L.general)
     check("settings: footer texts", ui.close:GetText() == L.setClose and ui.defaults:GetText() == L.setDefaults)
     ui.runSearch("Entzaub")
@@ -3098,6 +3188,18 @@ do
         end
         check("Localisation: change log complete for " .. locale, ok)
     end
+end
+
+do -- 0.1.222: the layout report is built on request and names version, screen, scales and the window areas
+    local ok, report = pcall(addon.layoutDiag.text)
+    check("layout report: built", ok and report:find("UIParent", 1, true) ~= nil
+        and report:find("-- windows", 1, true) ~= nil and report:find("problems:", 1, true) ~= nil, report)
+    local shown, err = pcall(addon.layoutDiag.show)
+    check("layout report: window opens", shown, err)
+    local D = addon.layoutDiag
+    local sides = D.outside({ left = 10, bottom = -5, width = 100, height = 50 },
+        { left = 0, bottom = 0, width = 90, height = 400 })
+    check("layout report: overflow sides named", table.concat(sides, ",") == "bottom,right", table.concat(sides, ","))
 end
 
 io.write((failures == 0 and "ALL OK" or (failures .. " FAILED")) .. "\n")

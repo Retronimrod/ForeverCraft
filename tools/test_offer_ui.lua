@@ -90,6 +90,7 @@ _G.C_TradeSkillUI = {
 _G.ForeverCraftDB = {}
 
 local addon = { strings = {} }
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 for _, file in ipairs({ "Locale.lua", "ClientLocales.lua", "Offers.lua", "OfferLocales.lua" }) do
     assert(loadfile("ForeverCraft/" .. file))("ForeverCraft", addon)
 end

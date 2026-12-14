@@ -51,9 +51,8 @@ local function recordCraft(spell)
     return true
 end
 
-events:RegisterEvent("PLAYER_LOGIN")
-events:RegisterEvent("SKILL_LINES_CHANGED")
-events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+addon.modules.listen("history", events,
+    { "PLAYER_LOGIN", "SKILL_LINES_CHANGED", { "UNIT_SPELLCAST_SUCCEEDED", "player" } })
 events:SetScript("OnEvent", function(_, event, _, _, spell)
     local changed
     if event == "UNIT_SPELLCAST_SUCCEEDED" then

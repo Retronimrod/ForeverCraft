@@ -166,17 +166,11 @@ local function rememberLoot()
     end
 end
 
-events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
-events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
-events:RegisterEvent("PLAYER_REGEN_ENABLED")
-events:RegisterEvent("UPDATE_BINDINGS")
-events:RegisterEvent("PLAYER_LOGIN")
-events:RegisterEvent("PLAYER_LOGOUT")
-events:RegisterEvent("PLAYER_LEAVING_WORLD")
-events:RegisterEvent("LOOT_READY")
-events:RegisterEvent("LOOT_OPENED")
-events:RegisterEvent("LOOT_SLOT_CLEARED")
-events:RegisterEvent("LOOT_CLOSED")
+addon.modules.listen("fishing", events, { { "UNIT_SPELLCAST_CHANNEL_START", "player" },
+    { "UNIT_SPELLCAST_CHANNEL_STOP", "player" }, "PLAYER_REGEN_ENABLED", "UPDATE_BINDINGS", "PLAYER_LOGIN",
+    "PLAYER_LOGOUT", "PLAYER_LEAVING_WORLD", "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_CLOSED" })
+-- switched off while fishing: the game's sound settings go back to what the player had
+addon.modules.hooks("fishing", nil, function() restoreFishingAudio() end)
 events:SetScript("OnEvent", function(_, event, slot, _, eventSpell)
     if event == "PLAYER_LOGOUT" or event == "PLAYER_LEAVING_WORLD" then
         restoreFishingAudio()
@@ -218,7 +212,8 @@ events:SetScript("OnEvent", function(_, event, slot, _, eventSpell)
             if newSession then startingSkill = fishingRank() end
             casts = casts + 1
             updateBinding(true)
-            if newSession and option("fishingAutoOpen") then openLog() end
+            if newSession then addon.windows.newContext("fishingLog") end
+            if newSession and option("fishingAutoOpen") and addon.windows.mayAutoOpen("fishingLog") then openLog() end
             if refreshLog then refreshLog() end
         elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
             if ForeverCraftDB and ForeverCraftDB.fishingAudioRestore and not audioRestoreTimer then
@@ -339,8 +334,7 @@ local function buildLog()
     panel:SetMovable(true)
     panel:EnableMouse(true)
     panel:RegisterForDrag("LeftButton")
-    panel:SetScript("OnDragStart", panel.StartMoving)
-    panel:SetScript("OnDragStop", panel.StopMovingOrSizing)
+    addon.windows.attach("fishingLog", panel)
     panel:Hide()
     local body = CreateFrame("Frame", nil, panel)
     body:SetAllPoints()
@@ -578,12 +572,14 @@ openLog = function()
     refreshLog()
 end
 
+function addon.OpenFishingLog() openLog() end
+
 function addon.SetFishingSettingsOpen(open)
     if settingsOpen == open then return end
     settingsOpen = open
     if open then
         restoreLog = log and log:IsShown() or false
-        if restoreLog then log:Hide() end
+        if restoreLog then addon.windows.hideQuietly("fishingLog") end
     elseif restoreLog then
         restoreLog = false
         openLog()

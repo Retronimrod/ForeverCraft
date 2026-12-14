@@ -62,6 +62,7 @@ AuctionHouseFrame = newFrame()
 
 GetLocale = function() return "enUS" end
 local addon = {}
+assert(loadfile("tools/lib_foundation.lua"))(addon)
 local function load(name) assert(loadfile("ForeverCraft/" .. name .. ".lua"))("ForeverCraft", addon) end
 for _, name in ipairs({ "Locale", "ClientLocales", "CraftLocales", "GearLocales", "CollectionLocales", "GuideLocales",
     "PlanLocales", "ForeverDataLocales", "Prices", "Materials" }) do load(name) end
@@ -589,6 +590,7 @@ do
         and toc:match("## SavedVariablesPerCharacter:[^\n]*ForeverCraftPrices") == nil, true)
     local reloaded = {}
     reloaded.ActionButton = addon.ActionButton
+    assert(loadfile("tools/lib_foundation.lua"))(reloaded)
     local function loadAgain(name) assert(loadfile("ForeverCraft/" .. name .. ".lua"))("ForeverCraft", reloaded) end
     for _, name in ipairs({ "Locale", "ClientLocales", "CraftLocales", "GearLocales", "CollectionLocales", "GuideLocales",
         "PlanLocales", "ForeverDataLocales", "Prices", "Materials", "AuctionScan" }) do loadAgain(name) end

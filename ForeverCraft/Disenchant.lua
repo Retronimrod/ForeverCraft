@@ -473,19 +473,10 @@ local function readLoot()
     return loot
 end
 
-eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
-eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-eventFrame:RegisterEvent("LOOT_READY")
-eventFrame:RegisterEvent("LOOT_OPENED")
-eventFrame:RegisterEvent("CHAT_MSG_LOOT")
-eventFrame:RegisterEvent("LOOT_CLOSED")
-eventFrame:RegisterEvent("ITEM_LOCK_CHANGED")
-eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
+addon.modules.listen("disenchant", eventFrame, { "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "LOOT_READY",
+    "LOOT_OPENED", "CHAT_MSG_LOOT", "LOOT_CLOSED", "ITEM_LOCK_CHANGED", "GET_ITEM_INFO_RECEIVED",
+    { "UNIT_SPELLCAST_START", "player" }, { "UNIT_SPELLCAST_STOP", "player" }, { "UNIT_SPELLCAST_SUCCEEDED", "player" },
+    { "UNIT_SPELLCAST_FAILED", "player" }, { "UNIT_SPELLCAST_INTERRUPTED", "player" } })
 -- The loot of a cast, from whichever source delivers it first (loot window slots, or the chat line "You receive
 -- loot"): it belongs to the latest finished cast that has none yet (a cast only yields loot after its own end, so
 -- an older cast without loot is a lost one, not the owner), else to the running one whose cast has started.

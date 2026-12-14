@@ -161,6 +161,16 @@ local texts = {
         "打开专业技能总览看看，或关闭此窗口。可随时在“设置 → 介绍与帮助”重新开始介绍。" },
     in4Open = { "Open profession overview", "Berufsübersicht öffnen", "Ouvrir l'aperçu des métiers", "Abrir vista de profesiones", "Abrir visão geral das profissões",
         "Открыть обзор профессий", "전문 기술 개요 열기", "開啟專業技能總覽", "Apri la panoramica delle professioni", "打开专业技能总览" },
+    in4Extra = { "You can move, scale and dock every window, switch whole features off and choose each tooltip line under Settings → Windows & layout, Modules and Tooltips.",
+        "Fenster verschieben, skalieren und andocken, ganze Funktionen ausschalten und jede Tooltip-Zeile einzeln wählen kannst du unter Einstellungen → Fenster & Layout, Module und Tooltips.",
+        "Vous pouvez déplacer, redimensionner et ancrer chaque fenêtre, désactiver des fonctions entières et choisir chaque ligne d'infobulle dans Paramètres → Fenêtres et disposition, Modules et Infobulles.",
+        "Puedes mover, escalar y acoplar cada ventana, desactivar funciones completas y elegir cada línea de las descripciones en Ajustes → Ventanas y disposición, Módulos y Descripciones emergentes.",
+        "Você pode mover, escalar e acoplar cada janela, desativar funções inteiras e escolher cada linha das dicas em Configurações → Janelas e layout, Módulos e Dicas.",
+        "Перемещать, масштабировать и закреплять окна, отключать целые функции и выбирать каждую строку подсказок можно в разделах «Настройки → Окна и расположение», «Модули» и «Подсказки».",
+        "설정 → 창 및 배치, 모듈, 툴팁에서 각 창을 옮기고 크기를 조절하고 고정하며, 기능 전체를 끄고 툴팁의 각 줄을 선택할 수 있습니다.",
+        "你可以在「設定 → 視窗與版面」、「模組」與「提示」中移動、縮放與停靠每個視窗、關閉整個功能，並逐行選擇提示內容。",
+        "Puoi spostare, ridimensionare e agganciare ogni finestra, disattivare intere funzioni e scegliere ogni riga dei tooltip in Impostazioni → Finestre e layout, Moduli e Tooltip.",
+        "你可以在“设置 → 窗口与布局”、“模块”和“提示”中移动、缩放和停靠每个窗口、关闭整个功能，并逐行选择提示内容。" },
 }
 -- luacheck: pop
 

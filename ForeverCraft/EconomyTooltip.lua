@@ -7,23 +7,6 @@ local _, addon = ...
 -- and ForeverCraft's own GameTooltip:SetHyperlink calls), so no per-context wiring
 -- is needed. Falls back to doing nothing if the client has no TooltipDataProcessor.
 
-local function setting(key, defaultOff)
-    local value = ForeverCraftDB and ForeverCraftDB[key]
-    if value == nil then return not defaultOff end
-    return value ~= false
-end
-
-local function modifierHeld()
-    local key = ForeverCraftDB and ForeverCraftDB.economyModifierKey or "shift"
-    if key == "ctrl" then return IsControlKeyDown() end
-    if key == "alt" then return IsAltKeyDown() end
-    return IsShiftKeyDown()
-end
-
-local function showDetail()
-    return setting("economyDetailAlways", true) or modifierHeld()
-end
-
 local function iconMarkup(itemID)
     local icon = itemID and C_Item.GetItemIconByID(itemID)
     return icon and ("|T%s:14:14|t "):format(icon) or ""
@@ -46,109 +29,135 @@ local function text(key)
     return L[key] or addon.strings.enUS[key]
 end
 
-local function addEconomyLines(tooltip, itemLink)
-    if not ForeverCraftDB or not setting("economyTooltip") then return end
-    local evaluation = addon.EvaluateItem(itemLink)
-    if not evaluation then return end
+-- The lines of one item, as a list { left, right (or nil), r, g, b, wrap, r2, g2, b2 }. Every information is its own
+-- switch (TooltipConfig.lua) and is not even computed when it is off. Pure: the preview in the settings uses the same
+-- function with sample data.
+local function line(list, left, r, g, b, wrap)
+    list[#list + 1] = { left = left, r = r, g = g, b = b, wrap = wrap }
+end
+local function pair(list, left, right, r, g, b)
+    list[#list + 1] = { left = left, right = right, r = r, g = g, b = b, r2 = 1, g2 = 1, b2 = 1 }
+end
 
+function addon.BuildEconomyLines(evaluation, on, detail)
+    local list = {}
     local haveAny = false
-    tooltip:AddLine(" ")
-    tooltip:AddLine(text("economyHeading"), 1, 0.82, 0)
-
-    if setting("economyShowVendor") and evaluation.vendorGross then
-        tooltip:AddDoubleLine(text("economyVendor"), GetMoneyString(evaluation.vendorGross), 1, 1, 1, 1, 1, 1)
+    if on("vendor") and evaluation.vendorGross then
+        pair(list, text("economyVendor"), GetMoneyString(evaluation.vendorGross), 1, 1, 1)
         haveAny = true
     end
 
-    if setting("economyShowAuction") then
+    if on("auction") then
         if evaluation.auctionGross then
-            local gross = GetMoneyString(evaluation.auctionGross)
-            tooltip:AddDoubleLine(text("economyAuction"), gross, 1, 1, 1, 1, 1, 1)
-            if setting("economyShowNet") and evaluation.auctionNet then
-                local net = GetMoneyString(evaluation.auctionNet)
-                tooltip:AddDoubleLine("  " .. text("economyNet"), net, 0.75, 0.75, 0.75, 1, 1, 1)
+            pair(list, text("economyAuction"), GetMoneyString(evaluation.auctionGross), 1, 1, 1)
+            if on("net") and evaluation.auctionNet then
+                pair(list, "  " .. text("economyNet"), GetMoneyString(evaluation.auctionNet), 0.75, 0.75, 0.75)
             end
-            if setting("economyShowAge") and evaluation.auctionAge then
-                tooltip:AddLine(text("economyAge"):format(evaluation.auctionAge), 0.55, 0.55, 0.55)
+            if on("age") and evaluation.auctionAge then
+                line(list, text("economyAge"):format(evaluation.auctionAge), 0.55, 0.55, 0.55)
             end
             haveAny = true
         elseif not evaluation.tradeable then
-            tooltip:AddLine(text("economyNotTradeable"), 0.6, 0.6, 0.6)
+            line(list, text("economyNotTradeable"), 0.6, 0.6, 0.6)
         else
-            tooltip:AddLine(text("economyAuctionUnknown"), 0.6, 0.6, 0.6)
+            line(list, text("economyAuctionUnknown"), 0.6, 0.6, 0.6)
         end
     end
 
-    if setting("economyShowDisenchant") then
+    if on("disenchant") then
         local disenchant = evaluation.disenchant
         if disenchant and disenchant.canDisenchant == false then
-            tooltip:AddLine(text("economyNotDisenchantable"), 0.6, 0.6, 0.6)
+            line(list, text("economyNotDisenchantable"), 0.6, 0.6, 0.6)
         elseif disenchant and disenchant.gross then
             local label = disenchant.source == "empirical"
                 and text("economyDisenchantEmpirical"):format(disenchant.sampleSize) or text("economyDisenchant")
-            tooltip:AddDoubleLine(label, GetMoneyString(disenchant.gross), 1, 1, 1, 1, 1, 1)
-            if setting("economyShowNet") and evaluation.disenchantNet then
-                local net = GetMoneyString(evaluation.disenchantNet)
-                tooltip:AddDoubleLine("  " .. text("economyNet"), net, 0.75, 0.75, 0.75, 1, 1, 1)
+            pair(list, label, GetMoneyString(disenchant.gross), 1, 1, 1)
+            if on("net") and evaluation.disenchantNet then
+                pair(list, "  " .. text("economyNet"), GetMoneyString(evaluation.disenchantNet), 0.75, 0.75, 0.75)
             end
             if disenchant.source == "empirical" and not disenchant.confident then
                 local minimum = addon.GetDisenchantMinimumSample()
-                local line = text("economySmallSample"):format(disenchant.sampleSize, minimum)
-                tooltip:AddLine(line, 0.95, 0.65, 0.35, true)
+                line(list, text("economySmallSample"):format(disenchant.sampleSize, minimum), 0.95, 0.65, 0.35, true)
             end
             if not evaluation.knowsEnchanting then
-                tooltip:AddLine(text("economyNoEnchanting"), 0.6, 0.6, 0.6, true)
+                line(list, text("economyNoEnchanting"), 0.6, 0.6, 0.6, true)
             end
             haveAny = true
             local hasBreakdown = disenchant.breakdownLines or disenchant.breakdown
-            if hasBreakdown and setting("economyShowBreakdown") then
-                if showDetail() then
+            if hasBreakdown and on("breakdown") then
+                if detail.show then
                     if disenchant.breakdownLines then
-                        for _, line in ipairs(disenchant.breakdownLines) do tooltip:AddLine(line, 0.85, 0.85, 0.85) end
+                        for _, entry in ipairs(disenchant.breakdownLines) do line(list, entry, 0.85, 0.85, 0.85) end
                     else
                         for _, material in ipairs(disenchant.breakdown) do
-                            local icon = setting("economyShowIcons") and iconMarkup(material.itemID) or ""
+                            local icon = on("icons") and iconMarkup(material.itemID) or ""
                             local name = addon.GetLoadedItemName(material.itemID) or ("#" .. material.itemID)
                             local price = material.unitPrice and GetMoneyString(material.unitPrice)
                                 or text("economyUnknown")
-                            local line = ("  %s%.1f x %s (%s)"):format(icon, material.avgQuantity, name, price)
-                            tooltip:AddLine(line, 0.85, 0.85, 0.85)
+                            line(list, ("  %s%.1f x %s (%s)"):format(icon, material.avgQuantity, name, price),
+                                0.85, 0.85, 0.85)
                         end
                     end
                 else
-                    local keyNames = { shift = text("keyShift"), ctrl = text("keyCtrl"), alt = text("keyAlt") }
-                    local keyName = keyNames[ForeverCraftDB.economyModifierKey or "shift"] or text("keyShift")
-                    tooltip:AddLine(text("economyHoldForDetail"):format(keyName), 0.55, 0.55, 0.55)
+                    line(list, text("economyHoldForDetail"):format(detail.keyName), 0.55, 0.55, 0.55)
                 end
             end
         else
-            tooltip:AddLine(text("economyDisenchantUnknown"), 0.6, 0.6, 0.6)
+            line(list, text("economyDisenchantUnknown"), 0.6, 0.6, 0.6)
         end
     end
 
-    if setting("economyShowRecommendation") then
+    if on("recommendation") then
         local rec = evaluation.recommendation
         if rec and rec.tie then
-            tooltip:AddLine(text("economyTie"), 0.9, 0.9, 0.6)
+            line(list, text("economyTie"), 0.9, 0.9, 0.6)
         elseif rec then
             local names = {
                 vendor = text("economyVendor"), auction = text("economyAuction"),
                 disenchant = text("economyDisenchant"),
             }
-            tooltip:AddLine(text("economyRecommend"):format(names[rec.bestKey] or rec.bestKey), 0.3, 1, 0.3)
-            if setting("economyShowUpside") and rec.upside and rec.upside > 0 then
-                tooltip:AddLine(text("economyUpside"):format(GetMoneyString(rec.upside)), 0.3, 1, 0.3)
+            line(list, text("economyRecommend"):format(names[rec.bestKey] or rec.bestKey), 0.3, 1, 0.3)
+            if on("upside") and rec.upside and rec.upside > 0 then
+                line(list, text("economyUpside"):format(GetMoneyString(rec.upside)), 0.3, 1, 0.3)
             end
         elseif not haveAny then
-            tooltip:AddLine(text("economyNoData"), 0.6, 0.6, 0.6)
+            line(list, text("economyNoData"), 0.6, 0.6, 0.6)
         end
     end
 
-    if setting("economyShowSource") and evaluation.auctionSource then
+    if on("source") and evaluation.auctionSource then
         local label = addon.prices and addon.prices.describe(evaluation.auctionInfo)
             or addon.PriceSourceLabel(evaluation.auctionSource)
-        tooltip:AddLine(text("economySource"):format(label), 0.55, 0.55, 0.55)
+        line(list, text("economySource"):format(label), 0.55, 0.55, 0.55)
     end
+    return list
+end
+
+-- The lines go into a tooltip; heading and spacer only when at least one line is there.
+function addon.EmitTooltipLines(tooltip, headingKey, list)
+    if #list == 0 then return end
+    local config = addon.tooltipConfig
+    tooltip:AddLine(" ")
+    if not config or config.heading() then tooltip:AddLine(text(headingKey), 1, 0.82, 0) end
+    for _, entry in ipairs(list) do
+        if entry.right then
+            tooltip:AddDoubleLine(entry.left, entry.right, entry.r, entry.g, entry.b, entry.r2, entry.g2, entry.b2)
+        elseif entry.wrap then
+            tooltip:AddLine(entry.left, entry.r, entry.g, entry.b, true)
+        else
+            tooltip:AddLine(entry.left, entry.r, entry.g, entry.b)
+        end
+    end
+end
+
+local function addEconomyLines(tooltip, itemLink)
+    local config = addon.tooltipConfig
+    -- nothing to show: nothing is evaluated (the price lookup is the expensive part)
+    if not config.anyOn({ "vendor", "auction", "disenchant", "recommendation" }) then return end
+    local evaluation = addon.EvaluateItem(itemLink)
+    if not evaluation then return end
+    local detail = { show = config.detailShown(), keyName = config.modifierName() }
+    addon.EmitTooltipLines(tooltip, "economyHeading", addon.BuildEconomyLines(evaluation, config.on, detail))
 end
 
 -- Compact "~<value>" suffix for a list row (Disenchant.lua's bag list), reusing the
@@ -164,6 +173,7 @@ if TooltipDataProcessor and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
         -- Some item tooltips (embedded/comparison frames) have no GetItem; skip them.
         if not validTooltip(tooltip) or type(tooltip.GetItem) ~= "function" then return end
+        if not addon.tooltipConfig.blockOn() then return end
         local _, link = tooltip:GetItem()
         if link then addEconomyLines(tooltip, link) end
     end)

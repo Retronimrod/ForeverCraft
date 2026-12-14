@@ -768,9 +768,7 @@ end
 
 if CreateFrame then
     local trainer = CreateFrame("Frame")
-    trainer:RegisterEvent("TRAINER_SHOW")
-    trainer:RegisterEvent("TRAINER_UPDATE")
-    trainer:RegisterEvent("MERCHANT_SHOW")
+    addon.modules.listen("recipes", trainer, { "TRAINER_SHOW", "TRAINER_UPDATE", "MERCHANT_SHOW" })
     local pending
     trainer:SetScript("OnEvent", function(_, event)
         if event == "MERCHANT_SHOW" then book.recordNPC() return end
@@ -779,9 +777,8 @@ if CreateFrame then
         C_Timer.After(0.3, function() pending = false; book.recordTrainer() end)
     end)
     local events = CreateFrame("Frame")
-    events:RegisterEvent("PLAYER_LOGIN")
-    events:RegisterEvent("SKILL_LINES_CHANGED")
-    events:RegisterEvent("NEW_RECIPE_LEARNED")
+    addon.modules.listen("recipes", events, { "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED" })
+    addon.modules.hooks("recipes", function() C_Timer.After(1, book.recordProfessions) end)
     events:SetScript("OnEvent", function(_, event, recipeID)
         if event == "NEW_RECIPE_LEARNED" then
             book.invalidate()

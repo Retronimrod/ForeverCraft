@@ -6,6 +6,61 @@ local _, addon = ...
 -- shows the English lines.
 -- luacheck: push max_line_length 400
 addon.changelog = {
+    { version = "0.1.223", date = "2026-12-13",
+        en = {
+            "Recipe pane: \"Planned quantity\" and the Plan button now share the line of the reagent heading, so reagents and the optional slot sit higher.",
+            "A long recipe description uses the full width while the details panel beside it is empty and needs fewer lines.",
+            "The skill scale needs less room and fits more often.",
+        },
+        de = {
+            "Rezeptansicht: \"Geplante Menge\" und der Planen-Button stehen jetzt in der Zeile der Reagenzien-Überschrift, dadurch sitzen Reagenzien und optionaler Platz höher.",
+            "Eine lange Rezeptbeschreibung nutzt die volle Breite, solange das Details-Feld daneben leer ist, und braucht weniger Zeilen.",
+            "Die Fertigkeitsskala braucht weniger Platz und passt öfter hinein.",
+        } },
+    { version = "0.1.222", date = "2026-12-12",
+        en = {
+            "Fix: at some resolutions and UI scales the skill scale and everything below it slid further down on every update until it left the professions window.",
+            "A long recipe description now drops the skill scale instead of pushing the reagents over the bottom edge.",
+            "Windows that do not fit the screen are shown smaller; your chosen scale and size are kept.",
+            "Bank & finance, shopping list, offer recipes, crafting log and settings can be resized at the bottom right corner.",
+            "The crafting progress box can be dragged directly (unless positions are locked), and switching its module off now really hides it.",
+            "Fix: \"Planned crafts\" and the merchant list no longer cover the professions window or its tabs when the window or ForeverCraft is scaled.",
+            "New layout report for display problems: /forevercraft diag (copy and attach it to your report).",
+        },
+        de = {
+            "Fehlerbehebung: Bei manchen Auflösungen und UI-Skalierungen rutschten die Fertigkeitsskala und alles darunter bei jeder Aktualisierung weiter nach unten, bis sie das Berufsfenster verließen.",
+            "Eine lange Rezeptbeschreibung blendet jetzt die Fertigkeitsskala aus, statt die Reagenzien über den unteren Rand zu schieben.",
+            "Fenster, die nicht auf den Bildschirm passen, werden kleiner dargestellt; deine gewählte Skalierung und Größe bleiben erhalten.",
+            "Bank & Finanzen, Einkaufsliste, Angebots-Rezepte, Crafting-Protokoll und Einstellungen lassen sich an der rechten unteren Ecke in der Größe ziehen.",
+            "Die Crafting-Fortschrittsbox lässt sich direkt ziehen (außer bei gesperrten Positionen), und das Ausschalten ihres Moduls blendet sie jetzt wirklich aus.",
+            "Fehlerbehebung: \"Geplante Herstellungen\" und Händlerliste verdecken bei skaliertem Fenster nicht mehr das Berufsfenster oder seine Tabs.",
+            "Neuer Layout-Bericht für Darstellungsprobleme: /forevercraft diag (kopieren und der Meldung beilegen).",
+        } },
+    { version = "0.1.221", date = "2026-12-11",
+        en = {
+            "Fix: the \"Go to recipe\" button of a planned craft no longer raises the Lua error \"Cannot anchor protected frames to regions\" (UIKit restore). The protected button is anchored to its "
+                .. "own row only; the quantity, save and remove controls follow its width. A control the client still refuses after combat stays parked and is tried again with the next layout, instead of stopping the restore of all the others.",
+        },
+        de = {
+            "Fehlerbehebung: Der Button \"Zum Rezept\" einer geplanten Herstellung löst den Lua-Fehler \"Cannot anchor protected frames to regions\" (UIKit, Wiederherstellen) nicht mehr aus. Der "
+                .. "geschützte Button ist nur noch an seiner eigenen Zeile verankert; Mengenfeld, Speichern und Entfernen richten sich nach seiner Breite. Ein Steuerelement, das der Client nach dem Kampf noch ablehnt, bleibt geparkt und wird beim nächsten Layout erneut versucht, statt die Wiederherstellung aller anderen abzubrechen.",
+        },
+    },
+    { version = "0.1.220", date = "2026-12-11",
+        en = {
+            "New settings page \"Windows & layout\": every ForeverCraft window can be moved by dragging, scaled (70-150 %), locked, reset and opened from one list. Positions and scales stay after closing, /reload and relog."
+                .. " Windows that follow another window (planned crafts, merchant and auction house list) can be docked or free; dragging frees them, the small lock symbol docks them again. \"/forevercraft layout\" shows all windows as frames to arrange (nothing is started from there).",
+            "New settings page \"Modules\": whole features can be switched off. Their events, timers and windows stop completely and the saved data stays; if other modules need one, they are listed first and switched off together after you confirm.",
+            "New settings page \"Tooltips\": every line ForeverCraft adds to item tooltips has its own switch, plus a master switch, one switch per category, the heading and a preview. Lines that are off are not even calculated, and no empty heading or blank line appears.",
+            "Layout, modules and tooltip choices belong to a profile: shared by the account or, if you like, one per character. Everything stays on as before after the update.",
+        },
+        de = {
+            "Neue Einstellungsseite \"Fenster & Layout\": Jedes ForeverCraft-Fenster lässt sich per Ziehen verschieben, skalieren (70-150 %), sperren, zurücksetzen und aus einer Liste öffnen. Positionen und Skalierungen bleiben nach Schließen, /reload und Neuanmeldung erhalten."
+                .. " Fenster, die einem anderen folgen (Geplante Herstellungen, Händler- und Auktionshaus-Liste), können angedockt oder frei sein; Ziehen löst sie, das kleine Schloss-Symbol dockt sie wieder an. \"/forevercraft layout\" zeigt alle Fenster als Rahmen zum Anordnen (von dort wird nichts gestartet).",
+            "Neue Einstellungsseite \"Module\": Ganze Funktionen lassen sich ausschalten. Ihre Ereignisse, Timer und Fenster ruhen dann vollständig, die gespeicherten Daten bleiben; braucht ein anderes Modul das ausgeschaltete, wird es vorher aufgelistet und nach deiner Bestätigung mit ausgeschaltet.",
+            "Neue Einstellungsseite \"Tooltips\": Jede Zeile, die ForeverCraft in Gegenstands-Tooltips ergänzt, hat einen eigenen Schalter, dazu ein Hauptschalter, ein Schalter je Kategorie, die Überschrift und eine Vorschau. Ausgeschaltete Zeilen werden nicht einmal berechnet, und es erscheint keine leere Überschrift oder Leerzeile.",
+            "Layout, Module und Tooltip-Auswahl gehören zu einem Profil: gemeinsam für den Account oder auf Wunsch eines je Charakter. Nach dem Update bleibt alles wie bisher eingeschaltet.",
+        } },
     { version = "0.1.219", date = "2026-12-09",
         en = {
             "Window \"Planned crafts\": placed clearly further right, behind the navigation rail of the professions window, with a small gap. It closes with its close button and stays closed; a small button at the edge of the professions window opens it again.",

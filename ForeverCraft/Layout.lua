@@ -26,7 +26,7 @@ W.FIT_MIN, W.SCREEN_MARGIN = 0.40, 16
 -- dockable: follows another window while docked.   autoKey: ForeverCraftDB key of its "open automatically" option.
 W.DECLARED = {
     { id = "ledger", title = "winLedger", module = "bank", width = 960, height = 580, extraHeight = 32,
-        resize = { 820, 520, 1500, 1000 } },
+        resize = { 850, 540, 1800, 1100 } },
     { id = "shopping", title = "winShopping", module = "shopping", width = 520, height = 560,
         resize = { 600, 380, 1100, 900 } },
     { id = "sideShopping", title = "winSideShopping", modules = { "merchant", "auction" }, dockable = true,
@@ -44,6 +44,9 @@ W.DECLARED = {
     { id = "craftLog", title = "winCraftLog", width = 600, height = 440, resize = { 420, 300, 1100, 900 } },
     { id = "settings", title = "winSettings", width = 900, height = 620, resize = { 720, 440, 1300, 950 } },
     { id = "intro", title = "winIntro", width = 600, height = 470 },
+    { id = "auctionDetail", title = "winAuctionDetail", module = "finance", dockable = true, width = 420, height = 540,
+        resize = { 360, 380, 700, 1000 } },
+    { id = "auctionDiag", title = "winAuctionDiag", width = 640, height = 520, resize = { 520, 360, 1100, 900 } },
 }
 
 local byId, order = {}, {}

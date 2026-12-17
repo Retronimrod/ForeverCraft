@@ -85,6 +85,20 @@ function finance.category(transaction)
     return transaction.o or transaction.c
 end
 
+-- The parts of one seller invoice, or nil while it is not clear. sum(parts) == money, so the bookkeeping total
+-- never changes; only the categories become exact. History is never rebooked.
+function finance.invoiceSplit(invoiceType, bid, deposit, consignment, money, detail)
+    if invoiceType ~= "seller" then return nil end
+    for _, value in ipairs({ bid or -1, deposit or -1, consignment or -1, money or -1 }) do
+        if type(value) ~= "number" or value < 0 then return nil end
+    end
+    if bid <= 0 or consignment >= bid or bid + deposit - consignment ~= money then return nil end
+    local parts = { { amount = bid, category = "auction", detail = detail } }
+    if consignment > 0 then parts[#parts + 1] = { amount = -consignment, category = "auctionFee", detail = detail } end
+    if deposit > 0 then parts[#parts + 1] = { amount = deposit, category = "refund", detail = detail } end
+    return parts
+end
+
 -- Context tracking ---------------------------------------------------------------------
 local contexts, pending = {}, {}
 local function now() return GetTime() end
@@ -159,6 +173,11 @@ function finance.moneyChanged(money)
         return
     end
     local category, detail, split = finance.classify(delta)
+    -- the deposit of a posting is the money that left right after it (Assets.lua pairs it with the new auction)
+    if category == "auctionFee" and detail == "deposit" then
+        if delta < 0 and addon.assets then addon.assets.noteDeposit(-delta) end
+        detail = nil
+    end
     if split then
         for _, part in ipairs(split) do finance.record(entry, part.amount, part.category, part.detail) end
     else
@@ -425,7 +444,7 @@ local function installHooks()
     if C_AuctionHouse then
         for _, name in ipairs({ "PostItem", "PostCommodity" }) do
             if C_AuctionHouse[name] then
-                hooksecurefunc(C_AuctionHouse, name, function() finance.expect("auctionFee", -1, nil, nil, 5) end)
+                hooksecurefunc(C_AuctionHouse, name, function() finance.expect("auctionFee", -1, nil, "deposit", 5) end)
             end
         end
     end
@@ -435,11 +454,18 @@ local function installHooks()
         local function takeMoney(index)
             local _, _, sender, subject, money = GetInboxHeaderInfo(index)
             if not money or money <= 0 then return end
-            local invoiceType, itemName
-            if GetInboxInvoiceInfo then invoiceType, itemName = GetInboxInvoiceInfo(index) end
+            local invoice = GetInboxInvoiceInfo and { GetInboxInvoiceInfo(index) } or {}
+            -- type, item, buyer, bid, buyout, deposit, consignment
+            local invoiceType, itemName, bid, deposit, consignment = invoice[1], invoice[2], invoice[4], invoice[6],
+                invoice[7]
             local category = invoiceType == "seller" and "auction" or ownCharacter(sender) and "transfer"
                 or invoiceType and "refund" or "mail"
-            finance.expect(category, 1, money, itemName or sender or subject, 5)
+            -- 0.1.225: a sale invoice pays bid + deposit - consignment. When its own figures add up to the money in
+            -- the mail it is booked in its parts: the sale (auction), the cut (auctionFee), the returned deposit
+            -- (refund). The deposit paid when posting was booked as auctionFee, so deposit in and out cancel and
+            -- only the cut remains a cost. An invoice that does not add up stays one booking as before.
+            local split = finance.invoiceSplit(invoiceType, bid, deposit, consignment, money, itemName)
+            finance.expect(category, 1, money, itemName or sender or subject, 5, split)
         end
         hooksecurefunc("TakeInboxMoney", takeMoney)
         if AutoLootMailItem then hooksecurefunc("AutoLootMailItem", takeMoney) end

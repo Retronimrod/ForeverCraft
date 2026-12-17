@@ -33,6 +33,14 @@ function env.chance(recipeID, skill)
     return addon.GetEstimatedSkillChance({ recipeID = recipeID }, skill)
 end
 
+-- true if no skill point is possible for this recipe at this skill (the client's grey value is binding).
+function env.now() return time() end
+
+function env.gray(recipeID, skill)
+    if env.chance(recipeID, skill) == 0 then return true end
+    return addon.GetSkillVerdict and addon.GetSkillVerdict({ recipeID = recipeID }, skill).state == "gray" or false
+end
+
 -- Per character (SavedVariablesPerCharacter), one route per profession.
 function tracker.db()
     ForeverCraftRoutes = type(ForeverCraftRoutes) == "table" and ForeverCraftRoutes or {}
@@ -154,7 +162,13 @@ function tracker.evaluate(route)
         elseif step.type == "craft" then
             local made = route.made[i] or 0
             state.remaining = openCrafts(step, made, skill)
-            state.done = state.remaining == 0
+            -- a recipe that can not give a skill point any more is not planned further, whatever the stored route says
+            if state.remaining > 0 and env.gray(step.recipeID, skill) then
+                state.gray, state.remaining = true, 0
+            end
+            state.done = state.remaining == 0 and not state.gray
+            -- the number of crafts is exact only if every craft is a sure skill point
+            state.estimated = (step.chanceStart or 1) < 1 or (step.chanceEnd or 1) < 1 or nil
             state.parts = {}
             local data = record(step.recipeID)
             for p, part in ipairs(step.intermediates or {}) do
@@ -198,12 +212,95 @@ function tracker.evaluate(route)
     info.finished = info.current == nil and info.skipped == 0
     local step = info.current and result.steps[info.current]
     if step and step.type == "craft" then
-        local chance = env.chance(step.recipeID, skill)
+        local state = info.steps[info.current]
         -- grey by now, or the skill is capped with no rank step to come
-        info.recalculate = chance == 0 or cap ~= nil and skill >= cap
+        info.recalculate = state.gray or env.chance(step.recipeID, skill) == 0 or cap ~= nil and skill >= cap
+        if state.gray then info.gray = { step = info.current, recipeID = step.recipeID } end
+    end
+    -- any open, applicable section whose recipe went grey (also behind the current one)
+    for i, step2 in ipairs(result.steps) do
+        local state = info.steps[i]
+        if state and state.gray and not info.gray then
+            info.gray, info.recalculate = { step = i, recipeID = step2.recipeID }, true
+        end
     end
     if info.finished and result.reachableSkill and skill < result.reachableSkill then info.recalculate = true end
     return info
+end
+
+-- Replaced by a new calculation: the stored route is checked against the character's current skill and, if one of its
+-- recipes can not give a skill point any more, calculated again from the current skill. What was crafted stays on
+-- record (route.history); the materials and money of the character, the finance history and manual plan entries are
+-- not touched.
+local pending = {}
+
+local function firstCraft(result)
+    for _, step in ipairs(result and result.steps or {}) do
+        if step.type == "craft" then return step.recipeID end
+    end
+end
+
+function tracker.replan(professionID, why)
+    local route = tracker.get(professionID)
+    if not route or route.state ~= "active" then return false end
+    local started = pending[professionID]
+    if started and env.now() - started < 60 then return false end
+    local info = tracker.evaluate(route)
+    local gray = info and info.gray
+    if not gray then return false end
+    local key = gray.recipeID .. "@" .. info.skill
+    if route.replanKey == key then return false end   -- this very case was handled once: no loop
+    if not (addon.planner and addon.guide and addon.planner.start) then return false end
+    pending[professionID] = env.now()
+    local old, skill = gray.recipeID, info.skill
+    local request = addon.guide.request(professionID, route.result.targetSkill)
+    addon.planner.start(request, function(result)
+        pending[professionID] = nil
+        if tracker.get(professionID) ~= route then return end
+        route.replanKey = key
+        local usable = result and result.steps and #result.steps > 0 and firstCraft(result)
+            and result.status ~= "none"
+        if usable then
+            route.history = route.history or {}
+            local made = {}
+            for i, count in pairs(route.made) do made[i] = count end
+            route.history[#route.history + 1] = { at = time(), skill = skill, recipeID = old, why = why or "gray",
+                made = made }
+            if #route.history > 10 then table.remove(route.history, 1) end
+            route.result = copy(result, {})
+            route.made, route.partMade, route.skipped = {}, {}, nil
+            route.notice = { code = "replanned", skill = skill, from = old, to = firstCraft(result), at = time() }
+        else
+            route.notice = { code = "noAlternative", skill = skill, from = old, at = time() }
+        end
+        tracker.update()
+        if usable and addon.PlanRouteResult and ForeverCraftShopping then
+            local planned = false
+            for _, entry in pairs(ForeverCraftShopping) do
+                if type(entry) == "table" and entry.routeProfession == professionID then planned = true end
+            end
+            if planned then addon.PlanRouteResult(route.result, nil, "both") end
+        end
+        changed(professionID)
+        tracker.say(route.notice)
+    end)
+    return true
+end
+
+-- The sentence for a route notice (a recipe change or the lack of an alternative); nil once it is a day old.
+function tracker.noticeText(notice)
+    if not (notice and addon.guide and addon.guide.text) then return end
+    if notice.at and env.now() - notice.at > 86400 then return end
+    local format = addon.guide.text(notice.code == "replanned" and "trReplanned" or "trNoAlternative")
+    local name = addon.guide.recipeName
+    if notice.code == "replanned" then return format:format(name(notice.from), notice.skill, name(notice.to)) end
+    return format:format(name(notice.from), notice.skill)
+end
+
+-- The player is told once, in the chat, with the recipe names.
+function tracker.say(notice)
+    local line = tracker.noticeText(notice)
+    if line then print("ForeverCraft: " .. line) end
 end
 
 -- What the open route still needs: [recipeID] = { crafts, parts = { {from, to, crafts} } }.
@@ -297,10 +394,15 @@ function tracker.rows(route, info)
             end
         elseif row.kind == "craft" and state then
             row.done = state.done
-            if not row.done then
-                row.title = text("trCraft"):format(state.remaining, guide.recipeName(row.recipeID))
+            if state.gray then
+                row.title = guide.recipeName(row.recipeID)
+                row.gray, row.blocked = true, nil
+            elseif not row.done then
+                local format = text("trCraft")
+                if state.estimated then format = format:gsub("%%d", "~%%d", 1) end
+                row.title = format:format(state.remaining, guide.recipeName(row.recipeID))
                 row.numbers = text("trRange"):format(info.skill, row.to)
-                row.blocked = nil
+                row.estimated, row.blocked = state.estimated, nil
             end
         elseif row.kind == "acquire" and state then
             row.done = state.done
@@ -332,6 +434,10 @@ function tracker.rows(route, info)
                 row.waiting = true
             end
         end
+        if row.gray then
+            row.next, row.waiting = nil, nil
+            row.warn = text("trGray"):format(info.skill)
+        end
     end
     return rows, info
 end
@@ -344,13 +450,14 @@ function tracker.stepProgress(professionID, i, p)
     if not state then return end
     local entry = p and state.parts and state.parts[p]
     local made, left
+    local estimated = not p and state.estimated or nil
     if p then
         made = route.partMade[i] and route.partMade[i][p] or 0
         left = entry and not state.done and entry.remaining or 0
     else
         made, left = route.made[i] or 0, state.remaining or 0
     end
-    return made, made + left
+    return made, made + left, estimated
 end
 
 -- The open step of an active route that this recipe belongs to: { profession, index, part? }.
@@ -466,6 +573,7 @@ function tracker.update()
         if info then
             changes = changes + tracker.sync(route, info)
             changed(professionID)
+            if info.gray then tracker.replan(professionID, "gray") end
         end
     end
     if changes > 0 and addon.RefreshPlanViews then addon.RefreshPlanViews() end
@@ -525,8 +633,13 @@ if addon.craft and addon.craft.OnConfirmed then addon.craft.OnConfirmed(tracker.
 if CreateFrame then
     local events = CreateFrame("Frame")
     addon.modules.listen("guides", events, { "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED",
-        "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED" })
+        "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "TRADE_SKILL_SHOW" })
     events:SetScript("OnEvent", function(_, event)
         tracker.queue(event == "PLAYER_LOGIN" and 5 or 0.5)
     end)
+end
+
+-- The client's grey values arrive while a profession window is open: the routes are checked against them then.
+if addon.recipeBook and addon.recipeBook.onChange then
+    addon.recipeBook.onChange(function() tracker.queue(1) end)
 end

@@ -57,6 +57,7 @@ local function object(kind)
     function methods.SetParent(_, parent) state.parent = parent end
     function methods.GetParent() return state.parent end
     function methods.CreateTexture(self) return CreateFrame("Texture", nil, self) end
+    function methods.CreateLine(self) return CreateFrame("Line", nil, self) end   -- 0.1.229: the finance charts draw lines (same API as RestedXP-Navigator on this client)
     function methods.CreateFontString(self) return CreateFrame("FontString", nil, self) end
     function methods.GetFontString(self)
         state.font = state.font or CreateFrame("FontString", nil, self)
@@ -530,6 +531,9 @@ do
     local professions, professionInfo = GetProfessions, GetProfessionInfo
     GetProfessions = function() return 1 end
     GetProfessionInfo = function() return "Schneiderei", 1, 91, 150, nil, nil, 197 end
+    -- the stub route ignores real thresholds (the recipe is grey at 91 in the data); the grey check has its own test
+    local grayKept = addon.tracker.env.gray
+    addon.tracker.env.gray = function() return false end
     local result = { profession = 197, startSkill = 91, reachableSkill = 120, steps = {
         { type = "recipe", recipeID = 2963, professionID = 197, atSkill = 91, acquisition = { kind = "market", itemID = 4355 } },
         { type = "craft", recipeID = 2963, professionID = 197, fromSkill = 91, toSkill = 100, crafts = 4, intermediates = {},
@@ -1130,6 +1134,7 @@ do
     wipe(ForeverCraftShopping)
     ForeverCraftShopping[2963] = { items = { [2589] = 4 }, perCraft = { [2589] = 2 }, done = 0, target = 2,
         professionID = 197, route = 2, routeProfession = 197, output = 2996, outputCount = 1 }
+    addon.tracker.env.gray = grayKept
     GetProfessions, GetProfessionInfo = professions, professionInfo
 end
 
@@ -1966,6 +1971,9 @@ InCombatLockdown = function() return false end
 -- regression (0.1.174): tailoring 244/300, saved target 225, a route 244-300 stored before 0.1.173 -------
 do
     local keptRoutes, keptInfo, keptTarget = ForeverCraftRoutes, GetProfessionInfo, addon.guide.settings().target
+    -- the stored route is synthetic (its recipe is grey at 244 in the real data): the grey check has its own test
+    local keptGray = addon.tracker.env.gray
+    addon.tracker.env.gray = function() return false end
     local guide, T = addon.guide, addon.guide.text
     GetProfessionInfo = function() return "Schneiderei", 1, 244, 300, nil, nil, 197 end
     UnitLevel = function() return 60 end
@@ -2086,6 +2094,7 @@ do
     GetProfessionInfo = function() return "Schneiderei", 1, 91, 150, nil, nil, 197 end
     check("target: a saved value above the skill stays", guide.target(197) == 225)
     check("target: a typed value below the skill is raised", guide.target(197, 50) == 150)
+    addon.tracker.env.gray = keptGray
     ForeverCraftRoutes, GetProfessionInfo, guide.settings().target = keptRoutes, keptInfo, keptTarget
 end
 
@@ -2192,6 +2201,8 @@ end
 do
     local guide, tracker = addon.guide, addon.tracker
     local kept = { ForeverCraftRoutes, GetProfessionInfo, GetProfessions, addon.planner.start, UnitLevel }
+    local keptGray = addon.tracker.env.gray   -- synthetic routes: the grey check has its own test
+    addon.tracker.env.gray = function() return false end
     local calculations = 0
     addon.planner.start = function() calculations = calculations + 1 end
     local slots = { { "Schneiderei", "Interface\\Icons\\Trade_Tailoring", 150, 150, 197 },
@@ -2380,6 +2391,7 @@ do
     check("home: texts in all ten catalogs", #missing == 0, missing[1])
     addon.CloseProfessionGuide()
     ForeverCraftRoutes, GetProfessionInfo, GetProfessions, addon.planner.start, UnitLevel = unpack(kept, 1, 5)
+    addon.tracker.env.gray = keptGray
 end
 
 -- the shared context band and the compact header of secondary windows (0.1.183) -----------------------------

@@ -23,7 +23,7 @@ local BUDGET_MS = 4
 -- Auction sales are estimates: only this many pieces of one product are counted at the
 -- auction price, and only prices that are not older than this many days.
 planner.AUCTION_LIMIT = 20
-planner.AUCTION_MAX_DAYS = 7
+planner.AUCTION_MAX_HOURS = 6
 -- Net costs closer than this are comparable: then gold to spend and crafts decide.
 local COMPARABLE, COMPARABLE_SHARE = 100, 0.01
 
@@ -74,16 +74,20 @@ function env.disenchant(itemID)
     return addon.CharacterDisenchantValue(itemID)
 end
 
+-- true, false or nil (not known: the item data is missing or still loading)
 function env.tradeable(itemID)
-    local bind = C_Item.GetItemInfo and select(14, C_Item.GetItemInfo(itemID))
-    return bind ~= 1
+    local state = addon.Tradeability and addon.Tradeability(itemID)
+    if state == "yes" then return true end
+    if state == "no" then return false end
 end
 
--- An auction price good enough to plan sales with.
-function env.auctionReliable(itemID, source)
-    if source ~= "Auctionator" or not addon.GetAuctionAge then return true end
-    local days = addon.GetAuctionAge(itemID)
-    return days ~= nil and days <= planner.AUCTION_MAX_DAYS
+-- An auction price good enough to show a sales scenario with: a listing seen at most 6 hours ago. A computed market
+-- value (TSM, Auctioneer) has no time; it stays in the scenario as an estimate and is counted as "age unknown".
+function env.auctionReliable(itemID)
+    local info = addon.prices and addon.prices.lookup(itemID)
+    if not info then return true end
+    if info.kind == "market" then return info.status ~= "outdated" end
+    return info.reliable
 end
 
 -- bags (usable now), own bank, other characters
@@ -219,11 +223,12 @@ local function disposal(ctx, itemID)
     local found = ctx.sells[itemID]
     if found then return found end
     found = { vendor = env.vendorSell(itemID) }
-    if env.tradeable(itemID) then
+    local tradeable = env.tradeable(itemID)
+    if tradeable then
         local market, source = marketPrice(ctx, itemID)
         found.auction = market and addon.NetAuctionValue and addon.NetAuctionValue(market) or nil
         found.reliable = found.auction ~= nil and env.auctionReliable(itemID, source) and true or false
-    else
+    elseif tradeable == false then
         found.bound = true
     end
     found.disenchant, found.disenchantReason = env.disenchant(itemID)
@@ -1423,6 +1428,7 @@ if CreateFrame then
     events:SetScript("OnEvent", recordMerchant)
 end
 if addon.recipeBook then addon.recipeBook.onChange(planner.invalidate) end
+if addon.OnItemFacts then addon.OnItemFacts(planner.invalidate) end
 -- Bags are rescanned often; results are only outdated when a count really changed.
 local function stockSignature()
     local parts = {}

@@ -48,10 +48,18 @@ local function candidates(recipeID)
     return { bundled, "snapshot" }, { external, "library" }, { observed, "foreverdata" }
 end
 
+-- The grey value the client itself reported for a recipe (maxTrivialLevel): the record passed in, the open profession
+-- window, or the value saved while it was open. nil if the client never showed one in this build.
+local function clientGray(recipe)
+    local gray = recipe.maxTrivialLevel
+    if type(gray) == "number" and gray > 0 then return gray, "client" end
+    local book = addon.recipeBook
+    if book and book.clientGray and recipe.recipeID then return book.clientGray(recipe.recipeID) end
+end
+
 -- yellow, green, gray, green is approximate, source. A grey value of the client is binding.
 function addon.GetSkillThresholds(recipe)
-    local gray = recipe.maxTrivialLevel
-    if type(gray) ~= "number" or gray <= 0 then gray = nil end
+    local gray = clientGray(recipe)
     local yellow, green, approximate, source
     local first, second, third = candidates(recipe.recipeID)
     for _, candidate in ipairs({ first, second, third }) do
@@ -68,6 +76,39 @@ function addon.GetSkillThresholds(recipe)
     return yellow, green, gray, approximate, source
 end
 
+-- One verdict on a recipe at a skill value, used by the recipe scale, the planner, the route tracker and the diagnosis.
+-- state: "gray" (no skill point possible: the client says so, or skill >= gray), "skillable", "unknown" (no gray).
+-- chance: linear estimate between yellow and gray, only from a consistent tier set; nil if it can not be told.
+-- A tier set whose yellow, green and gray are equal carries no information (LibProfessionDB fills unknown tiers that
+-- way); it never yields a chance, and a grey value of the client always wins over it.
+function addon.GetSkillVerdict(recipe, skill)
+    local verdict = { state = "unknown" }
+    local yellow, green, gray, _, source = addon.GetSkillThresholds(recipe)
+    local observed, observedFrom = clientGray(recipe)
+    verdict.yellow, verdict.green, verdict.gray, verdict.source = yellow, green, gray, source
+    verdict.clientGray = observed
+    verdict.grayFrom = observed and observedFrom or source
+    local bundled = addon.skillThresholdData and recipe.recipeID and addon.skillThresholdData[recipe.recipeID]
+    if yellow and yellow == green and green == gray then
+        verdict.degenerate, verdict.yellow, verdict.green, yellow = true, nil, nil, nil
+    elseif not yellow and observed and bundled then
+        -- the bundled tiers contradict the grey value of the client: the client wins, the tiers are not used
+        verdict.conflict = bundled[3] ~= observed and bundled[3] or nil
+        verdict.degenerate = bundled[1] == bundled[2] and bundled[2] == bundled[3] or nil
+    end
+    if not gray then return verdict end
+    if type(skill) ~= "number" then return verdict end
+    if skill >= gray then
+        verdict.state, verdict.chance = "gray", 0
+        return verdict
+    end
+    verdict.state = "skillable"
+    if yellow then
+        verdict.chance = skill < yellow and 1 or (gray - skill) / (gray - yellow)
+    end
+    return verdict
+end
+
 function addon.GetSkillBarBounds(yellow, green, gray)
     local padding = math.max(8, math.floor((gray - yellow) / 2))
     return { math.max(0, yellow - padding), yellow, green, gray, gray + padding }
@@ -75,12 +116,7 @@ end
 
 function addon.GetEstimatedSkillChance(recipe, skill)
     if type(skill) ~= "number" or recipe.learned == false then return end
-    local yellow, _, gray = addon.GetSkillThresholds(recipe)
-    if not gray then return end
-    if skill >= gray then return 0 end
-    if not yellow then return end
-    if skill < yellow then return 1 end
-    return (gray - skill) / (gray - yellow)
+    return addon.GetSkillVerdict(recipe, skill).chance
 end
 
 function addon.CreateSkillScale(form, planner)
@@ -179,6 +215,9 @@ function addon.CreateSkillScale(form, planner)
 end
 
 function addon.UpdateSkillScale(scale, recipe, profession)
+    if addon.recipeBook and addon.recipeBook.recordGray and recipe.recipeID then
+        addon.recipeBook.recordGray(recipe.recipeID, recipe.maxTrivialLevel)
+    end
     local yellow, green, gray, approximate = addon.GetSkillThresholds(recipe)
     scale:SetShown(gray ~= nil)
     if not gray then return false end

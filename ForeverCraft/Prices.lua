@@ -12,6 +12,18 @@ local SOURCES = { "ForeverCraft", "TSM", "Auctionator", "Auctioneer" }
 prices.SOURCES = SOURCES
 prices.TSM_PRESETS = { "DBMarket", "DBMinBuyout", "DBRegionMarketAvg" }
 
+-- 0.1.224: one scale for the age of every price (upper limits in seconds).
+prices.FRESH = { current = 30 * 60, limited = 2 * 3600, stale = 6 * 3600 }
+
+-- "current", "limited", "stale" (usable), "outdated" (too old for recommendations) or "unknown" (no time known)
+function prices.status(age)
+    if not age then return "unknown" end
+    if age <= prices.FRESH.current then return "current" end
+    if age <= prices.FRESH.limited then return "limited" end
+    if age <= prices.FRESH.stale then return "stale" end
+    return "outdated"
+end
+
 -- Texts ---------------------------------------------------------------------------------------------------------
 local LOCALES = { "enUS", "deDE", "frFR", "esES", "ptBR", "ruRU", "koKR", "zhTW", "itIT", "zhCN" }
 -- luacheck: push max_line_length 200
@@ -22,16 +34,24 @@ local texts = {
     settingsPriceOrder = { "Price source order", "Reihenfolge der Preisquellen", "Ordre des sources de prix",
         "Orden de las fuentes de precio", "Ordem das fontes de preço", "Порядок источников цен",
         "가격 출처 순서", "價格來源順序", "Ordine delle fonti di prezzo", "价格来源顺序" },
-    settingsPriceOrderDetail = { "The first source with a valid price is used; a source without a price passes the item on to the next one. ^ moves a source up.",
-        "Es zählt die erste Quelle mit gültigem Preis; fehlt dort ein Preis, wird die nächste gefragt. ^ schiebt eine Quelle nach oben.",
-        "La première source avec un prix valide est utilisée ; sans prix, la suivante est consultée. ^ monte une source.",
-        "Se usa la primera fuente con precio válido; sin precio se consulta la siguiente. ^ sube una fuente.",
-        "Vale a primeira fonte com preço válido; sem preço, passa-se à próxima. ^ sobe uma fonte.",
-        "Используется первый источник с действительной ценой, иначе следующий. ^ поднимает источник.",
-        "유효한 가격이 있는 첫 출처를 사용하며, 없으면 다음 출처를 확인합니다. ^ 로 위로 이동.",
-        "使用第一個有有效價格的來源；沒有價格則改問下一個。^ 可上移來源。",
-        "Si usa la prima fonte con prezzo valido; senza prezzo passa alla successiva. ^ sposta in alto.",
-        "使用第一个有有效价格的来源；没有价格则改问下一个。^ 可上移来源。" },
+    settingsPriceOrderDetail = {
+        "The first source with a valid price is used. If it is older than 6 hours and a later source has a newer one, the newer one counts. ^ moves a source up.",
+        "Es zählt die erste Quelle mit gültigem Preis. Ist er älter als 6 Stunden und eine spätere Quelle hat einen neueren, zählt der neuere. ^ schiebt eine Quelle nach oben.",
+        "La première source avec un prix valide est utilisée. S'il a plus de 6 heures et qu'une source suivante en a un plus récent, c'est ce dernier qui compte. ^ monte une source.",
+        "Se usa la primera fuente con precio válido. Si tiene más de 6 horas y una fuente posterior tiene uno más reciente, vale el más reciente. ^ sube una fuente.",
+        "Vale a primeira fonte com preço válido. Se tiver mais de 6 horas e uma fonte seguinte tiver um mais recente, vale o mais recente. ^ sobe uma fonte.",
+        "Используется первый источник с ценой. Если ей больше 6 часов, а у следующего источника есть более свежая, берётся она. ^ поднимает источник.",
+        "유효한 가격이 있는 첫 출처를 사용합니다. 6시간보다 오래되었고 다음 출처에 더 새 가격이 있으면 그 가격을 사용합니다. ^ 로 위로 이동.",
+        "使用第一個有價格的來源。若該價格超過 6 小時，而後面的來源有較新的價格，則採用較新者。^ 可上移來源。",
+        "Si usa la prima fonte con un prezzo valido. Se ha più di 6 ore e una fonte successiva ne ha uno più recente, vale quello più recente. ^ sposta in alto.",
+        "使用第一个有价格的来源。若该价格超过 6 小时，而后面的来源有更新的价格，则采用更新者。^ 可上移来源。" },
+    pxMarketValue = { "market value", "Marktwert", "valeur du marché", "valor de mercado", "valor de mercado",
+        "рыночная стоимость", "시장 가치", "市場價值", "valore di mercato", "市场价值" },
+    pxOutdated = { "outdated", "veraltet", "périmé", "desactualizado", "desatualizado", "устарела", "오래됨", "已過時",
+        "non aggiornato", "已过时" },
+    pxFeeEstimated = { "(estimated fee)", "(Gebühr geschätzt)", "(frais estimés)", "(comisión estimada)",
+        "(taxa estimada)", "(комиссия оценочная)", "(수수료 추정)", "（手續費為估計值）", "(commissione stimata)",
+        "（手续费为估算值）" },
     settingsPriceOn = { "on", "an", "activée", "activa", "ativa", "вкл.", "켜짐", "開", "attiva", "开" },
     settingsPriceOff = { "off", "aus", "désactivée", "desactivada", "desativada", "выкл.", "꺼짐", "關", "disattivata", "关" },
     settingsPriceMissing = { "not available", "nicht vorhanden", "indisponible", "no disponible", "indisponível",
@@ -159,16 +179,29 @@ local function tsmPrice(itemID)
     if ok and type(value) == "number" and value > 0 and value < math.huge then return value, expression end
 end
 
+-- DBMinBuyout is the cheapest offer of TSM's last scan; every other expression is a computed market value.
+-- TSM tells no time of either.
+local function tsmKind(expression) return expression == "DBMinBuyout" and "offer" or "market" end
+
 -- Auctionator / Auctioneer (unchanged ways of asking) -------------------------------------------------------------
 local function auctionatorPrice(itemID)
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if not api or not api.GetAuctionPriceByItemID then return end
     local ok, price = pcall(api.GetAuctionPriceByItemID, "ForeverCraft", itemID)
     if not (ok and type(price) == "number" and price > 0 and price < math.huge) then return end
+    -- Auctionator knows the age in whole days only. The time of day is known when ForeverCraft saw the price being
+    -- written; "today" without that is an unknown age, not a fresh one.
     local age
+    local seen = ForeverCraftDB and ForeverCraftDB.priceSeen and ForeverCraftDB.priceSeen[itemID]
+    local days
     if api.GetAuctionAgeByItemID then
-        local okAge, days = pcall(api.GetAuctionAgeByItemID, "ForeverCraft", itemID)
-        if okAge and type(days) == "number" then age = days * 86400 end
+        local okAge, value = pcall(api.GetAuctionAgeByItemID, "ForeverCraft", itemID)
+        if okAge and type(value) == "number" then days = value end
+    end
+    if seen and (not days or days < 1) then
+        age = math.max(0, time() - seen)
+    elseif days and days >= 1 then
+        age = days * 86400
     end
     return price, nil, age
 end
@@ -180,11 +213,21 @@ local function auctioneerPrice(itemID)
     if ok and type(price) == "number" and price > 0 and price < math.huge then return price end
 end
 
+-- every reader answers unit, detail, age, kind ("offer": a listing that was seen, "market": a computed value)
 local READERS = {
-    ForeverCraft = scanned,
-    TSM = tsmPrice,
-    Auctionator = auctionatorPrice,
-    Auctioneer = auctioneerPrice,
+    ForeverCraft = function(itemID)
+        local unit, age = scanned(itemID)
+        return unit, nil, age, "offer"
+    end,
+    TSM = function(itemID)
+        local unit, expression = tsmPrice(itemID)
+        return unit, expression, nil, expression and tsmKind(expression)
+    end,
+    Auctionator = function(itemID)
+        local unit, detail, age = auctionatorPrice(itemID)
+        return unit, detail, age, "offer"
+    end,
+    Auctioneer = function(itemID) return auctioneerPrice(itemID), nil, nil, "market" end,
 }
 
 -- Which sources exist right now (an installed addon, or the own scan) and whether the player left them on
@@ -234,30 +277,75 @@ function prices.setEnabled(source, on)
     prices.invalidate()
 end
 
--- The price of one piece from the first source in the chain that has a valid one.
--- -> { unit, source, detail, age (seconds or nil) } or nil
-local memo, memoAt, memoKey = {}, 0, nil
-function prices.invalidate() memo = {} end
+-- Everything known about one source's price, or nil. `available` stays nil: no source tells how many pieces can be
+-- bought at this price. `reliable` marks a seen listing that is young enough to base a recommendation on.
+function prices.probe(source, itemID)
+    local reader = READERS[source]
+    if not reader then return end
+    local unit, detail, age, kind = reader(itemID)
+    if not unit then return end
+    local status = prices.status(age)
+    local reliable = kind == "offer" and age ~= nil and age <= prices.FRESH.stale
+    local reason
+    if kind == "market" then reason = "marketValue"
+    elseif status == "unknown" then reason = "unknownAge"
+    elseif status == "outdated" then reason = "outdated" end
+    return { unit = unit, source = source, detail = detail, age = age, at = age and time() - age or nil, kind = kind,
+        status = status, reliable = reliable, estimate = not (reliable and status ~= "stale"), reason = reason,
+        available = nil }
+end
 
-function prices.lookup(itemID)
+-- The first valid price of the chain stands as long as it is current or limited (up to 2 hours) or of unknown age.
+-- When it is stale (2 to 6 hours) a later source whose price is current wins; when it is outdated (older than 6
+-- hours) any later usable price wins (0.1.224: a 5 hour old price no longer beats one of 5 minutes). A price of
+-- unknown age never pushes another one aside.
+local function choose(itemID)
+    local first
+    for _, source in ipairs(prices.order()) do
+        if prices.enabled(source) then
+            local info = prices.probe(source, itemID)
+            if info then
+                if not first then
+                    first = info
+                    if info.status ~= "outdated" and info.status ~= "stale" then return info end
+                elseif info.status == "current"
+                    or (first.status == "outdated" and info.status ~= "outdated" and info.status ~= "unknown") then
+                    info.skipped = first.source
+                    return info
+                end
+            end
+        end
+    end
+    return first
+end
+
+-- Only a seen listing of usable age proves that something could be bought; a market value never does.
+local function chooseOffer(itemID)
+    for _, source in ipairs(prices.order()) do
+        if prices.enabled(source) then
+            local info = prices.probe(source, itemID)
+            if info and info.reliable then return info end
+        end
+    end
+end
+
+-- The price of one piece. purpose nil: the best estimate; "offer": only a listing that can still be expected.
+-- -> { unit, source, detail, age, at, kind, status, reliable, estimate, reason, available } or nil
+local memo, memoAt, memoKey = {}, 0, nil
+local revision = 0
+function prices.revision() return revision end
+function prices.invalidate() memo = {} revision = revision + 1 end
+
+function prices.lookup(itemID, purpose)
     local db = ForeverCraftDB
     if db and db.showMarketPrices == false then return end
+    if purpose == "offer" then return chooseOffer(itemID) end
     local now = time()
     local marketKey = prices.marketKey()
     if now ~= memoAt or marketKey ~= memoKey then memo, memoAt, memoKey = {}, now, marketKey end
     local cached = memo[itemID]
     if cached ~= nil then return cached or nil end
-    local found
-    for _, source in ipairs(prices.order()) do
-        if prices.enabled(source) then
-            local unit, detail, age = READERS[source](itemID)
-            if unit then
-                if source == "ForeverCraft" then age = detail detail = nil end
-                found = { unit = unit, source = source, detail = detail, age = age }
-                break
-            end
-        end
-    end
+    local found = choose(itemID)
     memo[itemID] = found or false
     return found
 end
@@ -267,7 +355,9 @@ function prices.describe(info)
     if not info then return nil end
     local label = addon.PriceSourceLabel(info.source)
     local age = prices.ageText(info.age)
-    if age then return text("pxAgeLine"):format(label, age) end
+    if age then label = text("pxAgeLine"):format(label, age) end
+    if info.kind == "market" then label = label .. ", " .. text("pxMarketValue") end
+    if info.status == "outdated" then label = label .. ", " .. text("pxOutdated") end
     return label
 end
 

@@ -126,41 +126,13 @@ local window
 function D.show()
     local text = D.text()
     if not window then
-        window = CreateFrame("Frame", nil, UIParent, "PortraitFrameTemplate")
-        window:SetSize(560, 420)
-        window:SetPoint("CENTER")
-        window:SetFrameStrata("FULLSCREEN_DIALOG")
-        window:SetFrameLevel(600)
-        window:SetClampedToScreen(true)
+        window = addon.CreateReportWindow({ width = 560, height = 420 })
         window:SetMovable(true)
-        window:EnableMouse(true)
         window:RegisterForDrag("LeftButton")
         window:SetScript("OnDragStart", window.StartMoving)
         window:SetScript("OnDragStop", window.StopMovingOrSizing)
-        addon.ui.brandPortrait(window)
-        window.hint = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        window.hint:SetPoint("TOPLEFT", 64, -34)
-        window.hint:SetPoint("TOPRIGHT", -16, -34)
-        local scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
-        scroll:SetPoint("TOPLEFT", 14, -64)
-        scroll:SetPoint("BOTTOMRIGHT", -34, 14)
-        local edit = CreateFrame("EditBox", nil, scroll)
-        edit:SetMultiLine(true)
-        edit:SetAutoFocus(false)
-        edit:SetFontObject("GameFontHighlightSmall")
-        edit:SetWidth(505)
-        edit:SetScript("OnEscapePressed", function() window:Hide() end)
-        -- read only: typing restores the report
-        edit:SetScript("OnTextChanged", function(self, user)
-            if user then self:SetText(window.report) end
-        end)
-        scroll:SetScrollChild(edit)
-        window.edit = edit
     end
-    window.report = text
-    window:SetTitle(addon.HeaderTitle and addon.HeaderTitle(W.text("diagTitle")) or W.text("diagTitle"))
-    window.hint:SetText(W.text("diagHint"))
-    window.edit:SetText(text)
+    window.setReport(W.text("diagTitle"), W.text("diagHint"), text)
     local scale = W.fitScale(560, 420, UIParent:GetWidth(), UIParent:GetHeight()) or 1
     window:SetScale(math.min(1, scale))
     window:Show()

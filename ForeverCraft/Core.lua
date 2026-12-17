@@ -1,7 +1,7 @@
 local addonName, addon = ...
 -- Fallback only; the real version always comes from the TOC so the two never drift apart.
 local getMetadata = C_AddOns and C_AddOns.GetAddOnMetadata
-local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.223"
+local version = (getMetadata and getMetadata(addonName, "Version")) or "0.1.226"
 local curseForgeProfile = "https://www.curseforge.com/members/nimri82/projects"
 local events = CreateFrame("Frame")
 local root, page, list, form, planner, settings

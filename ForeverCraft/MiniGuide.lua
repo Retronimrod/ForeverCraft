@@ -360,8 +360,8 @@ function mini.series()
     if not (job and job.route and craft.IsCrafting()) then return end
     local progress = craft.Progress()
     local route = job.route
-    local made, total = addon.tracker.stepProgress(route.profession, route.index, route.part)
-    progress.made, progress.total = made, total
+    local made, total, estimated = addon.tracker.stepProgress(route.profession, route.index, route.part)
+    progress.made, progress.total, progress.estimated = made, total, estimated
     progress.remaining = progress.open
     return progress
 end
@@ -377,7 +377,12 @@ function mini.seriesTexts(progress)
     -- a surplus takes the whole row; made and time stay in the tooltip
     local warning = notice(progress)
     if warning then return bar, warning, "" end
-    local made = progress.total and text("mgCraftedOf"):format(progress.made, progress.total)
+    local format = text("mgCraftedOf")
+    if progress.estimated and progress.total then
+        local seen = 0   -- the total is an estimate: "~"
+        format = format:gsub("%%d", function() seen = seen + 1; if seen == 2 then return "~%d" end end)
+    end
+    local made = progress.total and format:format(progress.made, progress.total)
         or text("mgCraftedOf"):format(progress.completed, progress.batch)
     return bar, made, progress.seconds and text("mgTimeLeft"):format(addon.FormatRemaining(progress.seconds)) or ""
 end
@@ -706,7 +711,9 @@ local function cardTooltip(self)
             GameTooltip:AddLine(type(line) == "table" and line[1] or line, 0.9, 0.86, 0.78, true)
         end
     end
-    if model.recalculate then GameTooltip:AddLine(text("trRecalc"), 1, 0.6, 0.2, true) end
+    local noticeLine = model.route and addon.tracker.noticeText(model.route.notice)
+    if noticeLine then GameTooltip:AddLine(noticeLine, 1, 0.6, 0.2, true) end
+    if model.recalculate and not noticeLine then GameTooltip:AddLine(text("trRecalc"), 1, 0.6, 0.2, true) end
     GameTooltip:AddLine(text("mgRightClick"), 0.6, 0.6, 0.6)
     GameTooltip:Show()
 end

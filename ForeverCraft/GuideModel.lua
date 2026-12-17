@@ -761,7 +761,7 @@ function guide.revenueLines(result)
     add(text("ecAssumes"))
     add(text("ecAlternatives"))
     add(text("ecEstimate"))
-    add(text("ecFees"):format(addon.planner.AUCTION_LIMIT, addon.planner.AUCTION_MAX_DAYS))
+    add(text("ecFees"):format(addon.planner.AUCTION_LIMIT, addon.planner.AUCTION_MAX_HOURS))
     add(text("gdTipUsedUp"))
     return lines
 end

@@ -1,4 +1,4 @@
-ForeverCraft 0.1.223 – WoW Forever
+ForeverCraft 0.1.229 – WoW Forever
 
 Installation
 Den Ordner ForeverCraft aus der ZIP in Interface/AddOns deiner

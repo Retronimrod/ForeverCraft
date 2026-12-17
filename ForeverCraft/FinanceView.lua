@@ -1,1037 +1,864 @@
 local _, addon = ...
 
--- "Finances" tab of the ForeverCraft ledger. Layout only – all numbers come from
--- addon.finance (Finance.lua). Character, period and valuation stay selected while
--- switching sections.
+-- "Finances" tab of the ForeverCraft ledger (0.1.229, laid out new). This file is the shell: global header with the
+-- selections, a vertical navigation on the left, the page area and one status bar. The pages themselves live in
+-- FinanceOverview.lua (overview, wealth), FinanceFlow.lua (income, expenses, transactions, export) and
+-- FinanceAuctions.lua; every figure comes from FinanceModel.lua. The selection of character, period and valuation
+-- method stays while the player moves between the pages.
 
 local ledger, finance, inventory, ui = addon.ledger, addon.finance, addon.inventory, addon.ui
-local C = ui.colors
-local ALL = "*all"
-local FINANCE_ICON = addon.ui.ICONS.finance
-local periods = { "24h", "7d", "30d", "month", "lastMonth", "year", "all", "custom" }
-local sections = { "overview", "wealth", "income", "expense", "transactions" }
-local wealthViews = { "money", "bags", "bank", "total" }
-local viewColors = { money = ui.barColors.money, bags = ui.barColors.bags, bank = ui.barColors.bank,
-    total = ui.barColors.total }
+local K, model = addon.fin, addon.financeModel
+local L, C = K.L, K.c
+local ALL = model.ALL
+local FINANCE_ICON = ui.ICONS.finance
 local retentions = { 30, 90, 365, 0 }
-local categoryIcons = {
-    quest = "Interface\\GossipFrame\\ActiveQuestIcon", loot = "Interface\\Icons\\INV_Misc_Bag_10",
-    vendor = "Interface\\GossipFrame\\VendorGossipIcon", auction = "Interface\\Icons\\INV_Misc_Coin_03",
-    auctionFee = "Interface\\Icons\\INV_Misc_Coin_06", trade = "Interface\\Icons\\INV_Misc_Bag_07",
-    mail = "Interface\\Icons\\INV_Letter_15", refund = "Interface\\Icons\\INV_Misc_Coin_02",
-    guildbank = "Interface\\Icons\\INV_Box_04", classTrainer = "Interface\\GossipFrame\\TrainerGossipIcon",
-    professionTrainer = "Interface\\GossipFrame\\TrainerGossipIcon", repair = "Interface\\Icons\\Trade_BlackSmithing",
-    flight = "Interface\\GossipFrame\\TaxiGossipIcon", bank = "Interface\\GossipFrame\\BankerGossipIcon",
-    talent = "Interface\\Icons\\INV_Misc_Book_09", transfer = "Interface\\Icons\\INV_Letter_15",
-    otherIncome = "Interface\\Icons\\INV_Misc_Coin_04", otherExpense = "Interface\\Icons\\INV_Misc_Coin_04",
-    untracked = "Interface\\Icons\\INV_Misc_Coin_04",
+local text = K.text
+
+addon.financePages = addon.financePages or {}
+
+-- The sections in navigation order. Adding a later page (trade balance) means one entry here and one page factory in
+-- addon.financePages; nothing else in the shell changes. A section without a factory is not shown.
+local SECTIONS = {
+    {
+        id = "overview",
+        icon = "Interface\\Icons\\INV_Misc_Book_09",
+        controls = { "character", "period", "method", "source", "refresh" },
+    },
+    {
+        id = "wealth",
+        icon = "Interface\\Icons\\INV_Box_02",
+        controls = { "character", "period", "method", "source", "refresh" },
+    },
+    { id = "myAuctions", icon = ui.ICONS.auctionHouse, controls = { "character", "refresh" } },
+    { id = "income", icon = "Interface\\Icons\\INV_Misc_Bag_08", controls = { "character", "period", "refresh" } },
+    { id = "expense", icon = "Interface\\Icons\\INV_Misc_Coin_05", controls = { "character", "period", "refresh" } },
+    { id = "transactions", icon = "Interface\\Icons\\INV_Scroll_03", controls = { "character", "period", "refresh" } },
+    { id = "export", icon = "Interface\\Icons\\INV_Misc_Note_01", controls = { "character", "period" } },
 }
--- Neutral coin instead of a red question mark for anything without its own icon.
-local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_Coin_04"
-
-local function text(key)
-    local L = addon.GetText()
-    return L[key] or addon.strings.enUS[key] or key
-end
-
--- Label part of an existing "Label: %s" string (keeps the figures in the catalogs).
-local function label(key)
-    return (text(key):gsub("%%s", ""):gsub("%s+$", ""):gsub(":$", ""):gsub("：$", ""))
-end
-
-local function money(copper, signed)
-    copper = math.floor((copper or 0) + 0.5)
-    local value = GetMoneyString(math.abs(copper))
-    if signed and copper > 0 then return "+" .. value end
-    if signed and copper < 0 then return "-" .. value end
-    return value
-end
-
-local function cycle(list, current)
-    for i, value in ipairs(list) do
-        if value == current then return list[i % #list + 1] end
-    end
-    return list[1]
-end
+-- which status items are shown on which page
+local RELEVANT = {
+    overview = { source = 1, ahAge = 1, inventory = 1, unvalued = 1, bank = 1, auctions = 1, reconcile = 1, module = 1 },
+    wealth = { source = 1, ahAge = 1, inventory = 1, unvalued = 1, bank = 1, auctions = 1, module = 1 },
+    myAuctions = { source = 1, ahAge = 1, auctions = 1, cost = 1, module = 1 },
+    income = { reconcile = 1, tracking = 1, module = 1 },
+    expense = { reconcile = 1, tracking = 1, module = 1 },
+    transactions = { reconcile = 1, tracking = 1, module = 1 },
+    export = { tracking = 1, module = 1 },
+}
+local SEVERITY = { error = 1, warn = 2, info = 3, unknown = 4, ok = 5 }
+local TITLE_MIN, OPTIONS_WIDTH = 210, 96
 
 local function setting(key, fallback)
     local value = ForeverCraftDB and ForeverCraftDB[key]
-    if value == nil then return fallback end
+    if value == nil then
+        return fallback
+    end
     return value
 end
 
-local function classIcon(texture, character)
-    local coords = character and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[character.class]
-    if coords then
-        texture:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
-        texture:SetTexCoord(unpack(coords))
-    else
-        texture:SetTexture(FINANCE_ICON)
-        texture:SetTexCoord(0, 1, 0, 1)
+local function classColor(class)
+    local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+    if color then
+        return color.r, color.g, color.b
     end
+    return 1, 0.82, 0
 end
-
--- Time range for a period key; "custom" reads "DD.MM.YYYY - DD.MM.YYYY".
-local function range(period, custom)
-    local now = time()
-    local today = date("*t", now)
-    local function at(y, m, d) return time({ year = y, month = m, day = d, hour = 0 }) end
-    if period == "24h" then return { from = now - 86400, to = now } end
-    if period == "7d" then return { from = now - 7 * 86400, to = now } end
-    if period == "30d" then return { from = now - 30 * 86400, to = now } end
-    if period == "month" then return { from = at(today.year, today.month, 1), to = now } end
-    if period == "lastMonth" then
-        local y, m = today.year, today.month - 1
-        if m == 0 then y, m = y - 1, 12 end
-        return { from = at(y, m, 1), to = at(today.year, today.month, 1) - 1 }
-    end
-    if period == "year" then return { from = at(today.year, 1, 1), to = now } end
-    if period == "custom" and custom then
-        local d1, m1, y1, d2, m2, y2 = custom:match("(%d+)%.(%d+)%.(%d+)%s*%-%s*(%d+)%.(%d+)%.(%d+)")
-        if d1 then
-            return { from = at(tonumber(y1), tonumber(m1), tonumber(d1)),
-                to = at(tonumber(y2), tonumber(m2), tonumber(d2)) + 86399 }
-        end
-    end
-    local first = now
-    for _, entry in pairs(finance.db().characters) do
-        for day in pairs(entry.daily) do
-            local y, m, d = day:match("^(%d+)-(%d+)-(%d+)$")
-            first = math.min(first, at(tonumber(y), tonumber(m), tonumber(d)))
-        end
-    end
-    return { from = first, to = now }
+local function colored(name, class)
+    local r, g, b = classColor(class)
+    return ("|cff%02x%02x%02x%s|r"):format(
+        math.floor(r * 255 + 0.5),
+        math.floor(g * 255 + 0.5),
+        math.floor(b * 255 + 0.5),
+        name
+    )
 end
-
-local function allKeys()
-    local keys, seen = {}, {}
-    for _, key in ipairs(inventory.characterKeys()) do keys[#keys + 1] = key; seen[key] = true end
-    for key in pairs(finance.db().characters) do if not seen[key] then keys[#keys + 1] = key end end
-    return keys
-end
-
-local function keysFor(selected)
-    if selected ~= ALL then return { selected } end
-    return allKeys()
-end
-
--- History points: several characters are summed with each one's latest snapshot so far.
-local function historyPoints(keys, view, period)
-    local points, perCharacter, times = {}, {}, {}
-    for _, key in ipairs(keys) do
-        local entry = finance.db().characters[key]
-        perCharacter[key] = entry and entry.snapshots or {}
-        for _, s in ipairs(perCharacter[key]) do
-            if s.t >= period.from and s.t <= period.to then times[#times + 1] = s.t end
-        end
-    end
-    table.sort(times)
-    local function value(s)
-        if view == "money" then return s.money end
-        if view == "bags" then return s.bags end
-        if view == "bank" then return s.bank end
-        return s.money + s.bags + s.bank
-    end
-    for _, t in ipairs(times) do
-        local total = 0
-        for _, list in pairs(perCharacter) do
-            local latest
-            for _, s in ipairs(list) do if s.t <= t then latest = s end end
-            if latest then total = total + value(latest) end
-        end
-        points[#points + 1] = { t = t, v = total }
-    end
-    return points
-end
-
-local function transactionsFor(keys, period, filter, query)
-    local result = {}
-    for _, key in ipairs(keys) do
-        local entry = finance.db().characters[key]
-        local character = inventory.db().characters[key]
-        for _, tx in ipairs(entry and entry.transactions or {}) do
-            local category = finance.category(tx)
-            local include = tx.t >= period.from and tx.t <= period.to
-            if filter == "income" then include = include and tx.a > 0 and not finance.neutral[category]
-            elseif filter == "expense" then include = include and tx.a < 0 and not finance.neutral[category]
-            elseif filter == "other" then include = include and (category == "otherIncome"
-                or category == "otherExpense" or finance.neutral[category] ~= nil) end
-            local name = character and character.name or key
-            if include and query and query ~= "" then
-                include = (name .. " " .. text("financeCategory_" .. category) .. " " .. (tx.d or "")):lower()
-                    :find(query, 1, true) ~= nil
-            end
-            if include then result[#result + 1] = { tx = tx, entry = entry, name = name, character = character } end
-        end
-    end
-    table.sort(result, function(a, b) return a.tx.t > b.tx.t end)
-    return result
-end
-
--- Category breakdown (shared ui.categoryBars): tooltip with exact amount, share and count.
-local function categoryBars(box, color)
-    local draw = ui.categoryBars(box, color, categoryIcons,
-        function(category) return text("financeCategory_" .. category) end, UNKNOWN_ICON)
-    local function tooltip(row)
-        local entry = row.entry
-        GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-        GameTooltip:SetText(text("financeCategory_" .. entry.category))
-        GameTooltip:AddDoubleLine(text("financeAmount"), money(entry.amount), 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine(text("financeShare"), ("%.1f %%"):format(entry.share), 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine(text("financeCount"), tostring(entry.count), 1, 1, 1, 1, 1, 1)
-        GameTooltip:Show()
-    end
-    return function(values, counts, sign, total, emptyMessage)
-        local list = {}
-        for category, amount in pairs(values) do
-            list[#list + 1] = { category = category, amount = amount, text = money(amount), tooltip = tooltip,
-                share = total > 0 and amount / total * 100 or 0, count = counts[sign .. category] or 0 }
-        end
-        table.sort(list, function(a, b) return a.amount > b.amount end)
-        return draw(list, total, emptyMessage)
-    end
-end
-
--- Number of categories with a value (for the box height before drawing).
-local function countOf(values)
-    local n = 0
-    for _ in pairs(values) do n = n + 1 end
-    return n
-end
-
--- Column chart of one money flow (income or expenses) over time buckets.
-local function flowChart(box, color, field)
-    local bars = {}
-    return function(series, step)
-        local maxValue, any = 1, false
-        for _, bucket in ipairs(series) do
-            maxValue = math.max(maxValue, bucket[field])
-            if bucket[field] > 0 then any = true end
-        end
-        box.scale:SetText("")
-        -- Value axis first: its measured width decides where the plot starts.
-        box.YAxis(any and { "0", money(maxValue / 3), money(maxValue * 2 / 3), money(maxValue) } or nil)
-        box.Layout(true)
-        local width, height = box.plotWidth or 1, box.plotHeight or 1
-        local slot = width / math.max(1, #series)
-        local column = math.floor(math.max(2, math.min(18, slot * 0.62)))
-        for i, bucket in ipairs(series) do
-            local entry = bars[i]
-            if not entry then
-                entry = CreateFrame("Frame", nil, box.plot)
-                entry.hover = entry:CreateTexture(nil, "BACKGROUND")
-                entry.hover:SetAllPoints()
-                entry.hover:SetColorTexture(1, 0.82, 0.4, 0.08)
-                entry.hover:Hide()
-                entry.bar = ui.barFill(entry, true)
-                entry:EnableMouse(true)
-                entry:SetScript("OnEnter", function(self)
-                    self.hover:Show()
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    GameTooltip:SetText(self.label)
-                    GameTooltip:AddLine(money(self.value), 1, 1, 1)
-                    GameTooltip:Show()
-                end)
-                entry:SetScript("OnLeave", function(self) self.hover:Hide(); GameTooltip:Hide() end)
-                bars[i] = entry
-            end
-            entry.value = bucket[field]
-            entry.label = step == "hour" and date("%d.%m. %H:00", bucket.t) or step == "day" and date("%d.%m.%Y", bucket.t)
-                or date("%m/%Y", bucket.t)
-            entry:ClearAllPoints()
-            entry:SetPoint("BOTTOMLEFT", (i - 1) * slot, 0)
-            entry:SetSize(slot, height)
-            entry.bar:ClearAllPoints()
-            entry.bar:SetPoint("BOTTOM", entry, "BOTTOM", 0, 0)
-            entry.bar:SetSize(column, math.max(3, entry.value / maxValue * (height - 4)))
-            entry.bar.Color(color)
-            entry.bar:SetShown(entry.value > 0)
-            entry:Show()
-        end
-        for i = #series + 1, #bars do bars[i]:Hide() end
-        -- Up to five evenly spread time labels under the bars.
-        local times, labels = {}, math.min(5, #series)
-        for n = 1, labels do
-            local i = labels == 1 and 1 or math.floor(1 + (n - 1) * (#series - 1) / (labels - 1) + 0.5)
-            local t = series[i].t
-            times[n] = { (i - 0.5) * slot, step == "hour" and date("%H:00", t) or step == "day" and date("%d.%m.", t)
-                or date("%m/%Y", t) }
-        end
-        box.XAxis(times)
-        return any
-    end
-end
-
--- Line chart from stored snapshots (values as they were at that time).
-local function lineChart(box)
-    local lines, dots = {}, {}
-    return function(points, color, emptyMessage)
-        for _, line in ipairs(lines) do line:Hide() end
-        for _, dot in ipairs(dots) do dot:Hide() end
-        local enough = #points >= 2
-        box.empty.Set(not enough and emptyMessage or nil)
-        box.scale:SetText("")
-        local maxV = 1
-        for _, p in ipairs(points) do maxV = math.max(maxV, p.v) end
-        box.YAxis(enough and { "0", money(maxV / 3), money(maxV * 2 / 3), money(maxV) } or nil)
-        box.Layout(true)
-        box.XAxis(nil)
-        if not enough then return end
-        local width, height = box.plotWidth or 1, box.plotHeight or 1
-        local minT, maxT = points[1].t, points[#points].t
-        box.XAxis({ { 4, date("%d.%m.", minT) }, { (width - 8) / 2 + 4, date("%d.%m.", (minT + maxT) / 2) },
-            { width - 4, date("%d.%m.", maxT) } })
-        local function xy(p)
-            return (p.t - minT) / math.max(1, maxT - minT) * (width - 8) + 4, p.v / maxV * (height - 8) + 4
-        end
-        for i = 1, #points do
-            local x, y = xy(points[i])
-            local dot = dots[i]
-            if not dot then
-                dot = CreateFrame("Frame", nil, box.plot)
-                dot:SetSize(8, 8)
-                dot.texture = dot:CreateTexture(nil, "OVERLAY")
-                dot.texture:SetAllPoints()
-                dot:EnableMouse(true)
-                dot:SetScript("OnEnter", function(self)
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    GameTooltip:SetText(date("%d.%m.%Y %H:%M", self.point.t))
-                    GameTooltip:AddLine(money(self.point.v), 1, 1, 1)
-                    GameTooltip:Show()
-                end)
-                dot:SetScript("OnLeave", function() GameTooltip:Hide() end)
-                dots[i] = dot
-            end
-            dot.point = points[i]
-            dot.texture:SetColorTexture(color[1], color[2], color[3], 1)
-            dot:ClearAllPoints()
-            dot:SetPoint("CENTER", box.plot, "BOTTOMLEFT", x, y)
-            dot:Show()
-            if i > 1 then
-                local line = lines[i - 1]
-                if not line then
-                    line = box.plot:CreateLine(nil, "ARTWORK")
-                    line:SetThickness(2)
-                    lines[i - 1] = line
-                end
-                local px, py = xy(points[i - 1])
-                line:SetColorTexture(color[1], color[2], color[3], 0.9)
-                line:SetStartPoint("BOTTOMLEFT", box.plot, px, py)
-                line:SetEndPoint("BOTTOMLEFT", box.plot, x, y)
-                line:Show()
-            end
-        end
-    end
-end
-
-local function priceSource()
-    -- the first enabled source of the player's chain that exists here
-    local prices = addon.prices
-    if not prices then return nil end
-    for _, source in ipairs(prices.order()) do
-        if prices.enabled(source) and prices.available(source)
-            and (source ~= "ForeverCraft" or (prices.market(prices.marketKey()) or {}).full) then
-            return source
-        end
-    end
-end
-addon.PriceSourceName = priceSource
 
 function ledger.buildFinance(page)
-    local state = { selected = ALL, section = "overview", view = "total", filter = "all",
-        period = setting("financeDefaultPeriod", "30d"), method = setting("financeDefaultMethod", "best") }
-    local refresh, dirty
+    local state = {
+        selected = ALL,
+        section = "overview",
+        period = setting("financeDefaultPeriod", "30d"),
+        method = setting("financeDefaultMethod", "best"),
+        custom = date("%d.%m.%Y", time() - 30 * 86400) .. " - " .. date("%d.%m.%Y"),
+        pages = {},
+    }
+    local pagesByKey, shown = {}, {}
+    local render, schedule, go
+    local profile = function()
+        return addon.profile.section("finance")
+    end
+    local env = { state = state, ledger = ledger, model = model }
 
-    -- Character list ------------------------------------------------------------------
-    local sidebar = ledger.createBox(page)
-    sidebar:SetPoint("TOPLEFT", 0, 0)
-    sidebar:SetPoint("BOTTOMLEFT", 0, 0)
-    sidebar:SetWidth(ui.SIDEBAR_WIDTH)
-    local sidebarTitle = ledger.sectionHeading(sidebar)
-    local wealthCache, totalMoney = {}, 0
-    local characterList = ui.characterList(sidebar, {
-        entries = function()
-            local entries = { ALL }
-            for _, key in ipairs(allKeys()) do entries[#entries + 1] = key end
-            return entries
-        end,
-        info = function(key)
-            if key == ALL then return text("bankAllCharacters"), nil, GetMoneyString(totalMoney) end
-            local character = inventory.db().characters[key]
-            local w = wealthCache[key]
-            return character and character.name or key, character and character.level,
-                w and GetMoneyString(w.money) or "", character
-        end,
-        selected = function() return state.selected end,
-        select = function(key) state.selected, state.transaction = key, nil; refresh() end,
-        menu = function(key)
-            if key == ALL then return nil end
-            return { { text("financeMenuDelete"), function() ledger.confirmFinanceReset(key) end } }
-        end,
-        menuHint = function() return text("characterMenuHint") end,
-        allIcon = FINANCE_ICON,
-    })
-    characterList:SetPoint("TOPLEFT", 8, -38)
-    characterList:SetPoint("BOTTOMRIGHT", -6, 10)
+    function env.scope()
+        return { selected = state.selected, period = state.period, custom = state.custom, method = state.method }
+    end
+    function env.open(section, options)
+        go(section, options)
+    end
 
-    -- Main area: tabs on top, filter bar, content, status bar ------------------------
-    local main = ledger.createBox(page)
-    main:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 8, -30)
-    main:SetPoint("BOTTOMRIGHT", 0, 0)
-    local tabs = ui.tabs(main, sections, function(key) return text("financeSection_" .. key) end,
-        function(key) state.section = key; state.transaction = nil; refresh() end)
+    -- Regions ---------------------------------------------------------------------------------------------------------
+    local header = CreateFrame("Frame", nil, page)
+    header:SetPoint("TOPLEFT", 0, 0)
+    header:SetPoint("TOPRIGHT", 0, 0)
+    header:SetHeight(L.header)
+    header.icon = header:CreateTexture(nil, "ARTWORK")
+    header.icon:SetSize(L.iconLarge + 6, L.iconLarge + 6)
+    header.icon:SetPoint("TOPLEFT", 6, -8)
+    header.title = ui.heading(header, "GameFontNormalLarge")
+    header.title:SetPoint("TOPLEFT", header.icon, "TOPRIGHT", 10, 0)
+    header.subtitle = ui.text(header, "GameFontHighlightSmall", "LEFT", C.muted)
+    header.subtitle:SetPoint("TOPLEFT", header.title, "BOTTOMLEFT", 0, -4)
+    header.line = ui.divider(header)
+    header.line:SetPoint("BOTTOMLEFT", 0, 0)
+    header.line:SetPoint("BOTTOMRIGHT", 0, 0)
 
-    local function options(list, prefix)
-        return function()
-            local result = {}
-            for _, value in ipairs(list) do result[#result + 1] = { value, text(prefix .. value) } end
-            return result
+    local status = CreateFrame("Frame", nil, page)
+    status:SetPoint("BOTTOMLEFT", 0, 0)
+    status:SetPoint("BOTTOMRIGHT", 0, 0)
+    status:SetHeight(L.status)
+    status.line = ui.divider(status)
+    status.line:SetPoint("TOPLEFT", 0, 0)
+    status.line:SetPoint("TOPRIGHT", 0, 0)
+    status.chips = {}
+    status.more = K.chip(status)
+
+    local navBox = ledger.createBox(page)
+    navBox:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -L.gap)
+    navBox:SetPoint("BOTTOMLEFT", status, "TOPLEFT", 0, L.gap)
+    local contentBox = ledger.createBox(page)
+    contentBox:SetPoint("TOPLEFT", navBox, "TOPRIGHT", L.gap, 0)
+    contentBox:SetPoint("BOTTOMRIGHT", status, "TOPRIGHT", 0, L.gap)
+    local area = CreateFrame("Frame", nil, contentBox)
+    area:SetPoint("TOPLEFT", 8, -8)
+    area:SetPoint("BOTTOMRIGHT", -8, 8)
+    env.area = area
+
+    -- Navigation
+    -- ----------------------------------------------------------------------------------------
+    local navButtons, available = {}, {}
+    for _, section in ipairs(SECTIONS) do
+        if addon.financePages[section.id] then
+            available[#available + 1] = section
         end
     end
-    local periodMenu = ledger.dropdown(main, 210, options(periods, "financePeriod_"),
-        function(value) return state.period == value end, function(value) state.period = value; refresh() end)
-    periodMenu:SetPoint("TOPLEFT", 14, -12)
-    local methodMenu = ledger.dropdown(main, 250, options(finance.methods, "financeMethod_"),
-        function(value) return state.method == value end,
-        function(value) state.method = value; finance.resetValues(); refresh() end)
-    methodMenu:SetPoint("LEFT", periodMenu, "RIGHT", 10, 0)
-    local customRange = CreateFrame("EditBox", nil, main, "InputBoxTemplate")
-    customRange:SetSize(180, 20)
-    customRange:SetPoint("LEFT", methodMenu, "RIGHT", 14, 0)
-    customRange:SetAutoFocus(false)
-    customRange:SetText(date("%d.%m.%Y", time() - 30 * 86400) .. " - " .. date("%d.%m.%Y"))
-    customRange:SetScript("OnEnterPressed", function(self) self:ClearFocus(); refresh() end)
-    local filterLine = ui.divider(main)
-    filterLine:SetPoint("TOPLEFT", 12, -42)
-    filterLine:SetPoint("TOPRIGHT", -12, -42)
-
-    -- Scales, ledger and coins (Art/FC_BG_Finance.tga): only in free room below the shown section - never under a
-    -- chart, a figure, a table or the character list; hidden when the section fills the area.
-    local motif = ui.background(main, "finance", { manual = true, offsetY = 24 })
-    local status = ui.statusBar(main)
-    status:SetPoint("BOTTOMLEFT", 12, 8)
-    status:SetPoint("BOTTOMRIGHT", -12, 8)
-
-    local bodyScroll = CreateFrame("ScrollFrame", nil, main, "UIPanelScrollFrameTemplate")
-    bodyScroll:SetPoint("TOPLEFT", 14, -50)
-    bodyScroll:SetPoint("BOTTOMRIGHT", -32, 30)
-    local body = CreateFrame("Frame", nil, bodyScroll)
-    body:SetSize(1, 1)
-    bodyScroll:SetScrollChild(body)
-    addon.HideUnusedScrollbar(bodyScroll)
-    local panes = {}
-    for _, key in ipairs({ "overview", "wealth", "income", "expense" }) do
-        panes[key] = CreateFrame("Frame", nil, body)
-        panes[key]:SetPoint("TOPLEFT")
-        panes[key]:SetPoint("TOPRIGHT")
-    end
-
-    -- Overview ------------------------------------------------------------------------
-    local overview = panes.overview
-    local wealthHeading = ui.heading(overview)
-    wealthHeading:SetPoint("TOPLEFT", 2, 0)
-    local wealthTiles = {
-        ui.tile(overview, "Interface\\Icons\\INV_Misc_Coin_02"), ui.tile(overview, "Interface\\Icons\\INV_Misc_Bag_08"),
-        ui.tile(overview, "Interface\\Icons\\INV_Box_02"), ui.tile(overview, "Interface\\Icons\\INV_Box_01", true),
-    }
-    local flowHeading = ui.heading(overview)
-    local flowTiles = {
-        ui.tile(overview, "Interface\\Icons\\INV_Misc_Coin_01"), ui.tile(overview, "Interface\\Icons\\INV_Misc_Coin_05"),
-        ui.tile(overview, "Interface\\Icons\\INV_Misc_Coin_04"),
-    }
-    local historyBox = ui.chart(overview, nil, true)
-    local drawHistory = lineChart(historyBox)
-    local figuresBox = ui.panel(overview)
-    local figuresHeading = ui.sectionHeading(figuresBox)
-    local figureRows, dividers = {}, {}
-    for i = 1, 8 do
-        local row = CreateFrame("Frame", nil, figuresBox)
-        row:SetHeight(16)
-        row.label = ui.text(row, "GameFontHighlightSmall", "LEFT", C.grey)
-        row.label:SetPoint("TOPLEFT")
-        row.label:SetWordWrap(true)
-        row.value = ui.text(row, "GameFontHighlightSmall", "RIGHT")
-        row.value:SetPoint("TOPRIGHT")
-        figureRows[i] = row
-    end
-    for i = 1, 3 do dividers[i] = ui.divider(figuresBox) end
-    -- "Most valuable items": own subsection header inside the key figures panel.
-    local itemsTitle = ui.sectionHeading(figuresBox)
-    local itemRows = {}
-    for i = 1, 2 do
-        local row = CreateFrame("Button", nil, figuresBox)
-        row:SetHeight(30)
-        row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(26, 26)
-        row.icon:SetPoint("TOPLEFT")
-        -- Quality-coloured name (from the item link) wraps instead of leaving the frame.
-        row.name = ui.text(row, "GameFontHighlightSmall")
-        row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
-        row.name:SetWordWrap(true)
-        row.value = ui.text(row, "GameFontHighlightSmall", "LEFT", C.grey)
-        row.value:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
-        row:SetScript("OnEnter", function(self)
-            if not self.link then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetHyperlink(self.link)
-            GameTooltip:Show()
+    for index, section in ipairs(available) do
+        local button = K.navButton(navBox)
+        button.Set(section.icon, text("financeSection_" .. section.id), text("finNavDesc_" .. section.id))
+        button:SetScript("OnClick", function()
+            go(section.id)
         end)
-        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        itemRows[i] = row
+        navButtons[index] = button
     end
-    local incomeBox, expenseBox = ui.chart(overview), ui.chart(overview)
-    local drawIncomeSources = categoryBars(incomeBox, ui.barColors.income)
-    local drawExpenseCategories = categoryBars(expenseBox, ui.barColors.expense)
-
-    -- Wealth ---------------------------------------------------------------------------
-    local wealthPane = panes.wealth
-    local tableBox = ui.panel(wealthPane)
-    local tableRows = {}
-    local wealthChart = ui.chart(wealthPane, nil, true)
-    local drawWealth = lineChart(wealthChart)
-    local viewMenu = ledger.dropdown(wealthChart, 190, options(wealthViews, "financeView_"),
-        function(value) return state.view == value end, function(value) state.view = value; refresh() end)
-    viewMenu:SetPoint("TOPRIGHT", -12, -6)
-    viewMenu:SetFrameLevel(wealthChart.heading:GetFrameLevel() + 2)
-    wealthChart.scale:ClearAllPoints()
-    wealthChart.scale:SetPoint("RIGHT", viewMenu, "LEFT", -10, 0)
-
-    -- Income / expenses: tiles, chart over time, categories --------------------------
-    local function flowPane(pane, color, icon, field)
-        local view = { tiles = { ui.tile(pane, icon, true), ui.tile(pane, "Interface\\Icons\\INV_Misc_Note_01"),
-            ui.tile(pane, "Interface\\Icons\\INV_Misc_PocketWatch_01") } }
-        view.chart = ui.chart(pane, nil, true)
-        view.draw = flowChart(view.chart, color, field)
-        view.categories = ui.chart(pane)
-        view.drawCategories = categoryBars(view.categories, color)
-        return view
-    end
-    local incomeView = flowPane(panes.income, ui.barColors.income, "Interface\\Icons\\INV_Misc_Coin_01", "income")
-    local expenseView = flowPane(panes.expense, ui.barColors.expense, "Interface\\Icons\\INV_Misc_Coin_05", "expense")
-
-    -- Transactions ------------------------------------------------------------------
-    local txPane = CreateFrame("Frame", nil, main)
-    txPane:SetPoint("TOPLEFT", 14, -50)
-    txPane:SetPoint("BOTTOMRIGHT", -14, 30)
-    local search = CreateFrame("EditBox", nil, txPane, "SearchBoxTemplate")
-    search:SetSize(190, 22)
-    search:SetPoint("TOPLEFT", 6, 0)
-    local filterMenu = ledger.dropdown(txPane, 210, options({ "all", "income", "expense", "other" }, "financeFilter_"),
-        function(value) return state.filter == value end, function(value) state.filter = value; refresh() end)
-    filterMenu:SetPoint("LEFT", search, "RIGHT", 10, 0)
-    local recategorize = addon.ui.button(txPane, {})
-    recategorize:SetSize(200, 22)
-    recategorize:SetPoint("TOPRIGHT", 0, 0)
-    local header = CreateFrame("Frame", nil, txPane)
-    header:SetPoint("TOPLEFT", 0, -30)
-    header:SetPoint("TOPRIGHT", -24, -30)
-    header:SetHeight(18)
-    header.cells = {}
-    for c = 1, 5 do header.cells[c] = ui.heading(header, "GameFontNormalSmall") end
-    local headerLine = ui.divider(txPane)
-    headerLine:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -2)
-    headerLine:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -2)
-    local txScroll = CreateFrame("ScrollFrame", nil, txPane, "UIPanelScrollFrameTemplate")
-    txScroll:SetPoint("TOPLEFT", 0, -54)
-    txScroll:SetPoint("BOTTOMRIGHT", -24, 0)
-    local txContent = CreateFrame("Frame", nil, txScroll)
-    txContent:SetSize(1, 1)
-    txScroll:SetScrollChild(txContent)
-    addon.HideUnusedScrollbar(txScroll)
-    local txEmpty = ui.empty(txScroll)
-    local txRows = {}
-    local columns = { 0, 0.15, 0.31, 0.53, 0.78 }
-    search:HookScript("OnTextChanged", function() if refresh then refresh() end end)
-    recategorize:SetScript("OnClick", function()
-        local selected = state.transaction
-        if not selected then return end
-        local list = selected.tx.a > 0 and finance.income or finance.expense
-        local choices = {}
-        for _, category in ipairs(list) do choices[#choices + 1] = category end
-        choices[#choices + 1] = "transfer"
-        finance.recategorize(selected.entry, selected.tx, cycle(choices, finance.category(selected.tx)))
+    local collapse = CreateFrame("Button", nil, navBox)
+    collapse:SetSize(L.button, L.button)
+    collapse:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up")
+    collapse:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Down")
+    collapse:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    collapse:SetScript("OnEnter", function(self)
+        K.tooltip(self, text("finNavToggle"), { text("finNavToggleHint") }, "ANCHOR_RIGHT")
+    end)
+    collapse:SetScript("OnLeave", K.hideTooltip)
+    collapse:SetScript("OnClick", function()
+        profile().navCollapsed = not profile().navCollapsed
+        schedule()
     end)
 
-    local function placeColumns(parent, cells, width)
-        for c = 1, 5 do
-            local cell = cells[c]
-            cell:ClearAllPoints()
-            local left, right = width * columns[c], width * (columns[c + 1] or 1)
-            if c == 5 then
-                cell:SetPoint("RIGHT", parent, "LEFT", right - 4, 0)
-                cell:SetJustifyH("RIGHT")
-            else
-                cell:SetPoint("LEFT", parent, "LEFT", left + (c == 3 and 20 or 4), 0)
-            end
-            cell:SetWidth(right - left - (c == 3 and 26 or 8))
+    -- Header controls
+    -- ----------------------------------------------------------------------------------------
+    local controls = {}
+    local function periodOptions()
+        local list = {}
+        for _, value in ipairs(model.PERIODS) do
+            list[#list + 1] = { value, text("financePeriod_" .. value) }
         end
+        return list
     end
-
-    -- One draw function per section keeps each closure under Lua 5.1's upvalue limit.
-    local sectionViews = {}
-    sectionViews.overview = function(ctx)
-        local keys, period, summary, w, width, days = ctx.keys, ctx.period, ctx.summary, ctx.w, ctx.width, ctx.days
-        local characters, figureLabels, richest = ctx.characters, ctx.figureLabels, ctx.richest
-        local bestBag, bestBagValue, bestBank, bestBankValue = ctx.bestBag, ctx.bestBagValue, ctx.bestBank, ctx.bestBankValue
-        -- Everything is stacked from the top with explicit heights (no overlaps).
-        local y = 0
-        wealthHeading:SetText(text("financeSection_wealth"))
-        y = y + 20
-        local tileKeys = { "money", "bags", "bank", "total" }
-        y = y + ui.tileGrid(wealthTiles, overview, y, width, 70, 150) + 12
-        for i, tile in ipairs(wealthTiles) do
-            tile.Set(text("financeTile_" .. tileKeys[i]), money(w[tileKeys[i]]), (i == 1 or i == 4) and C.gold or C.white,
-                i == 4 and text("financeTileTotalHint"):format(text("financeMethod_" .. state.method)) or nil)
+    local function methodOptions()
+        local list = {}
+        for _, value in ipairs(finance.methods) do
+            list[#list + 1] = { value, text("financeMethod_" .. value) }
         end
-        flowHeading:ClearAllPoints()
-        flowHeading:SetPoint("TOPLEFT", 2, -y)
-        flowHeading:SetText(text("financeHeadingFlow"))
-        y = y + 20
-        y = y + ui.tileGrid(flowTiles, overview, y, width, 64, 150) + 12
-        local flowKeys, flowValues = { "income", "expense", "net" },
-            { summary.totalIncome, -summary.totalExpense, summary.net }
-        for i, tile in ipairs(flowTiles) do
-            tile.Set(text("financeTile_" .. flowKeys[i]), money(i == 2 and summary.totalExpense or flowValues[i], i ~= 2),
-                flowValues[i] > 0 and C.green or flowValues[i] < 0 and C.red or C.white)
-        end
-
-        -- History chart and key figures side by side (stacked when narrow).
-        local stacked = width < 620
-        local chartWidth = stacked and width or math.floor(width * 0.6)
-        local figuresWidth = stacked and width or width - chartWidth - 8
-        local historyHeight = 190
-        historyBox:ClearAllPoints()
-        historyBox:SetPoint("TOPLEFT", 0, -y)
-
-        figuresHeading:SetHeaderText(text("financeHeadingFigures"))
-        local inner = figuresWidth - 24
-        local largestIn, largestOut
-        for _, row in ipairs(transactionsFor(keys, period, "all")) do
-            local category = finance.category(row.tx)
-            if not finance.neutral[category] then
-                if row.tx.a > 0 and (not largestIn or row.tx.a > largestIn.tx.a) then largestIn = row end
-                if row.tx.a < 0 and (not largestOut or row.tx.a < largestOut.tx.a) then largestOut = row end
-            end
-        end
-        local function top(values)
-            local best, bestValue
-            for category, amount in pairs(values) do
-                if not bestValue or amount > bestValue then best, bestValue = category, amount end
-            end
-            return best and text("financeCategory_" .. best) or "–"
-        end
-        local richestName = richest and characters[richest] and characters[richest].name or "–"
-        local values = { money(summary.net / days, true), money(summary.totalExpense / days),
-            largestIn and money(largestIn.tx.a) or "–", largestOut and money(-largestOut.tx.a) or "–",
-            top(summary.income), top(summary.expense), richestName }
-        if summary.transfers ~= 0 then
-            figureLabels[#figureLabels + 1] = "financeFigureTransfers"
-            values[#values + 1] = money(summary.transfers, true)
-        end
-        local fy = 40
-        for i, row in ipairs(figureRows) do
-            row:ClearAllPoints()
-            if figureLabels[i] then
-                if i == 3 or i == 5 then
-                    local line = dividers[i == 3 and 1 or 2]
-                    line:ClearAllPoints()
-                    line:SetPoint("TOPLEFT", 12, -(fy + 1))
-                    line:SetPoint("TOPRIGHT", -12, -(fy + 1))
-                    fy = fy + 5
-                end
-                row:SetPoint("TOPLEFT", 12, -fy)
-                row:SetWidth(inner)
-                row.value:SetText(values[i])
-                row.label:SetText(label(figureLabels[i]))
-                -- a long label wraps onto a second line (the row grows) instead of being cut off
-                row.label:SetWidth(math.max(40, inner - math.ceil(row.value:GetStringWidth() or 0) - 8))
-                local rowHeight = math.max(16, math.ceil(row.label:GetStringHeight() or 0))
-                row:SetHeight(rowHeight)
-                row:Show()
-                fy = fy + rowHeight + 1
-            else
-                row:Hide()
-            end
-        end
-        -- "Most valuable items" as its own subsection (header replaces the divider line).
-        dividers[3]:Hide()
-        fy = fy + 8
-        itemsTitle:ClearAllPoints()
-        itemsTitle:SetPoint("TOPLEFT", 6, -fy)
-        itemsTitle:SetPoint("TOPRIGHT", -6, -fy)
-        itemsTitle:SetHeaderText(text("financeHeadingItems"))
-        fy = fy + 32
-        local items = { { bestBag, bestBagValue, "financeItemBag" }, { bestBank, bestBankValue, "financeItemBank" } }
-        for i, row in ipairs(itemRows) do
-            local item, value = items[i][1], items[i][2]
-            row.link = item and item.link
-            row.icon:SetTexture(item and C_Item.GetItemIconByID(item.id) or UNKNOWN_ICON)
-            row.icon:SetDesaturated(item == nil)
-            row.name:SetWidth(inner - 32)
-            row.name:SetText(item and item.link or (text(items[i][3]) .. ": –"))
-            row.value:SetText(item and (text(items[i][3]) .. " · " .. money(value)) or "")
-            local rowHeight = math.max(28, row.name:GetStringHeight() + 4 + (item and row.value:GetStringHeight() + 2 or 0))
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", 12, -fy)
-            row:SetSize(inner, rowHeight)
-            fy = fy + rowHeight + 6
-        end
-        local figuresHeight = fy + 6
-        figuresBox:ClearAllPoints()
-        if stacked then
-            historyBox.Size(chartWidth, historyHeight)
-            figuresBox:SetPoint("TOPLEFT", 0, -(y + historyHeight + 8))
-            y = y + historyHeight + 8 + figuresHeight + 10
-        else
-            -- Both boxes share the taller height so the row ends evenly.
-            local rowHeight = math.max(historyHeight, figuresHeight)
-            historyBox.Size(chartWidth, rowHeight)
-            figuresBox:SetPoint("TOPLEFT", chartWidth + 8, -y)
-            figuresHeight = rowHeight
-            y = y + rowHeight + 10
-        end
-        figuresBox:SetSize(figuresWidth, figuresHeight)
-        historyBox.title:SetText(text("financeHeadingHistory"))
-        drawHistory(historyPoints(keys, "total", period), ui.barColors.total, text("financeEmptyHistory"))
-
-        -- Income sources / expense categories; height from the number of rows.
-        local half = (width - 8) / 2
-        local categoryHeight = math.max(140, math.max(countOf(summary.income), countOf(summary.expense)) * ui.CATEGORY_ROW + 58)
-        incomeBox:ClearAllPoints()
-        incomeBox:SetPoint("TOPLEFT", 0, -y)
-        incomeBox.Size(half, categoryHeight)
-        incomeBox.title:SetText(text("financeHeadingIncomeSources"))
-        expenseBox:ClearAllPoints()
-        expenseBox:SetPoint("TOPLEFT", half + 8, -y)
-        expenseBox.Size(half, categoryHeight)
-        expenseBox.title:SetText(text("financeHeadingExpenseCategories"))
-        drawIncomeSources(summary.income, summary.counts, "+", summary.totalIncome, text("financeEmptyIncome"))
-        drawExpenseCategories(summary.expense, summary.counts, "-", summary.totalExpense, text("financeEmptyExpense"))
-        y = y + categoryHeight + 4
-        overview:SetHeight(y)
-        body:SetHeight(y)
+        return list
     end
-    sectionViews.wealth = function(ctx)
-        local keys, period, width, characters, wealthCache = ctx.keys, ctx.period, ctx.width, ctx.characters, ctx.wealthCache
-            local rowKeys = keysFor(ALL)
-            local rowsData = { { header = true, cells = { text("financeColCharacter"), text("financeTile_money"),
-                text("financeTile_bags"), text("financeTile_bank"), text("financeTile_total") } } }
-            local totals = { 0, 0, 0, 0 }
-            for _, key in ipairs(rowKeys) do
-                local v = wealthCache[key] or finance.wealth(key, state.method)
-                local character = characters[key]
-                rowsData[#rowsData + 1] = { key = key, character = character, cells = {
-                    character and ("%s  |cffaaaaaa%s|r"):format(character.name, character.level or "") or key,
-                    money(v.money), money(v.bags), money(v.bank), money(v.total) } }
-                totals[1], totals[2] = totals[1] + v.money, totals[2] + v.bags
-                totals[3], totals[4] = totals[3] + v.bank, totals[4] + v.total
+    local function characterOptions()
+        local list = { { ALL, text("finAllCharacters"):format(#model.allKeys()) } }
+        for _, entry in ipairs(model.characters()) do
+            local label = colored(entry.name, entry.class)
+                .. (entry.showRealm and entry.realm and ("|cff999999-" .. entry.realm .. "|r") or "")
+                .. (entry.level and ("  |cffb0b0b0" .. text("finLevel"):format(entry.level) .. "|r") or "")
+                .. "  "
+                .. K.coins(entry.money, { mode = "compact" })
+            list[#list + 1] = { entry.key, label }
+        end
+        return list
+    end
+    local function characterButtonText()
+        if state.selected == ALL then
+            return text("finAllCharacters"):format(#model.allKeys())
+        end
+        local character = inventory.db().characters[state.selected]
+        return colored(character and character.name or state.selected, character and character.class)
+    end
+    controls.character = K.dropdown(header, 230, characterOptions, function(value)
+        return state.selected == value
+    end, function(value)
+        state.selected = value
+        state.transaction = nil
+        schedule()
+    end, characterButtonText)
+    controls.character.width, controls.character.compactWidth = 230, 180
+    controls.period = K.dropdown(header, 150, periodOptions, function(value)
+        return state.period == value
+    end, function(value)
+        state.period = value
+        schedule()
+    end)
+    controls.period.width = 150
+    controls.method = K.dropdown(header, 190, methodOptions, function(value)
+        return state.method == value
+    end, function(value)
+        state.method = value
+        finance.resetValues()
+        if ledger.resetValues then
+            ledger.resetValues()
+        end
+        model.invalidate()
+        schedule()
+    end)
+    controls.method.width = 190
+    controls.custom = CreateFrame("EditBox", nil, header, "InputBoxTemplate")
+    controls.custom:SetSize(170, 20)
+    controls.custom:SetAutoFocus(false)
+    controls.custom.width = 176
+    controls.custom:SetScript("OnEnterPressed", function(self)
+        state.custom = self:GetText()
+        self:ClearFocus()
+        schedule()
+    end)
+    controls.custom:SetScript("OnEditFocusLost", function(self)
+        if self:GetText() ~= state.custom then
+            state.custom = self:GetText()
+            schedule()
+        end
+    end)
+    controls.custom:SetScript("OnEnter", function(self)
+        K.tooltip(self, text("financePeriod_custom"), { text("finCustomHint") }, "ANCHOR_BOTTOM")
+    end)
+    controls.custom:SetScript("OnLeave", K.hideTooltip)
+    controls.source = ui.button(header, { kind = "secondary" })
+    controls.source.width = 170
+    controls.source:SetScript("OnClick", function()
+        if addon.windows then
+            addon.windows.open("settings")
+        end
+    end)
+    controls.source:SetScript("OnEnter", function(self)
+        K.tooltip(self, text("finPriceSource"), { text("finPriceSourceHint") }, "ANCHOR_BOTTOM")
+    end)
+    controls.source:SetScript("OnLeave", K.hideTooltip)
+    controls.refresh = ui.button(header, { kind = "secondary", icon = "Interface\\Buttons\\UI-RefreshButton" })
+    controls.refresh:SetSize(L.control, L.control)
+    controls.refresh.width = L.control
+    controls.refresh:SetScript("OnClick", function()
+        finance.resetValues()
+        if ledger.resetValues then
+            ledger.resetValues()
+        end
+        if addon.prices and addon.prices.invalidate then
+            addon.prices.invalidate()
+        end
+        model.invalidate()
+        if addon.assets and addon.assets.requestRefresh then
+            addon.assets.requestRefresh(0.2)
+        end
+        render()
+    end)
+    controls.refresh:SetTooltip(text("finRefresh"), text("finRefreshHint")) -- icon-only: the kit shows the tooltip
+    controls.options = ui.button(header, { kind = "secondary" })
+    controls.options:SetSize(OPTIONS_WIDTH, L.control)
+    controls.options:SetScript("OnClick", function(self)
+        local menus = _G.MenuUtil
+        if not (menus and menus.CreateContextMenu) then
+            if addon.windows then
+                addon.windows.open("settings")
             end
-            rowsData[#rowsData + 1] = { total = true, cells = { text("financeColTotal"), money(totals[1]),
-                money(totals[2]), money(totals[3]), money(totals[4]) } }
-            local tableHeight = #rowsData * 26 + 20
-            tableBox:ClearAllPoints()
-            tableBox:SetPoint("TOPLEFT")
-            tableBox:SetSize(width, tableHeight)
-            local inner = width - 24
-            local cols = { 0, 0.36, 0.52, 0.68, 0.84 }
-            for i, data in ipairs(rowsData) do
-                local row = tableRows[i]
-                if not row then
-                    row = CreateFrame("Button", nil, tableBox)
-                    row:SetHeight(24)
-                    row.stripe = row:CreateTexture(nil, "BACKGROUND")
-                    row.stripe:SetAllPoints()
-                    row.cells = {}
-                    for c = 1, 5 do row.cells[c] = ui.text(row, "GameFontHighlightSmall", c == 1 and "LEFT" or "RIGHT") end
-                    row.icon = row:CreateTexture(nil, "ARTWORK")
-                    row.icon:SetSize(18, 18)
-                    row.icon:SetPoint("LEFT", 4, 0)
-                    row.line = ui.divider(row)
-                    row.line:SetPoint("TOPLEFT")
-                    row.line:SetPoint("TOPRIGHT")
-                    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-                    row:SetScript("OnClick", function(self)
-                        if self.key then state.selected = self.key; state.section = "overview"; refresh() end
-                    end)
-                    tableRows[i] = row
-                end
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", 12, -10 - (i - 1) * 26)
-                row:SetWidth(inner)
-                row.key = data.key
-                row.stripe:SetColorTexture(1, 1, 1, (not data.header and i % 2 == 0) and 0.04 or 0)
-                row.line:SetShown(data.total == true)
-                row.icon:SetShown(data.character ~= nil)
-                if data.character then classIcon(row.icon, data.character) end
-                for c = 1, 5 do
-                    local cell = row.cells[c]
-                    cell:ClearAllPoints()
-                    if c == 1 then
-                        cell:SetPoint("LEFT", 28, 0)
-                        cell:SetWidth(inner * cols[2] - 32)
-                    else
-                        cell:SetPoint("RIGHT", row, "LEFT", inner * (cols[c + 1] or 1) - 6, 0)
-                        cell:SetWidth(inner * 0.16 - 8)
+            return
+        end
+        menus.CreateContextMenu(self, function(_, root)
+            for _, id in ipairs(shown.overflow or {}) do
+                if id == "source" then
+                    root:CreateButton(
+                        text("finPriceSourceMenu"):format(model.priceSource() or text("financeStatusVendorOnly")),
+                        function()
+                            addon.windows.open("settings")
+                        end
+                    )
+                else
+                    local label = id == "character" and text("finCharacter")
+                        or id == "period" and text("finPeriod")
+                        or text("finMethod")
+                    local sub = root:CreateButton(label)
+                    local list = id == "character" and characterOptions()
+                        or id == "period" and periodOptions()
+                        or methodOptions()
+                    for _, option in ipairs(list) do
+                        local current = id == "character" and state.selected
+                            or id == "period" and state.period
+                            or state.method
+                        sub:CreateRadio(option[2], function()
+                            return current == option[1]
+                        end, function()
+                            if id == "character" then
+                                state.selected = option[1]
+                            elseif id == "period" then
+                                state.period = option[1]
+                            else
+                                state.method = option[1]
+                                finance.resetValues()
+                                model.invalidate()
+                            end
+                            schedule()
+                        end)
                     end
-                    cell:SetText(data.cells[c])
-                    cell:SetFontObject((data.total and c > 1) and "GameFontNormal" or "GameFontHighlightSmall")
-                    if data.header or data.total then cell:SetTextColor(1, 0.82, 0)
-                    elseif c == 1 then cell:SetTextColor(inventory.classColor(data.character))
-                    else cell:SetTextColor(1, 1, 1) end
                 end
-                row:EnableMouse(data.key ~= nil)
-                row:Show()
             end
-            for i = #rowsData + 1, #tableRows do tableRows[i]:Hide() end
-            wealthChart:ClearAllPoints()
-            wealthChart:SetPoint("TOPLEFT", tableBox, "BOTTOMLEFT", 0, -10)
-            wealthChart.Size(width, 200)
-            wealthChart.title:SetText(text("financeHeadingHistory"))
-            viewMenu.Sync()
-            drawWealth(historyPoints(keys, state.view, period), viewColors[state.view], text("financeEmptyHistory"))
-            wealthPane:SetHeight(tableHeight + 210)
-            body:SetHeight(wealthPane:GetHeight())
-    end
-    sectionViews.flow = function(ctx)
-        local keys, period, summary, width, days = ctx.keys, ctx.period, ctx.summary, ctx.width, ctx.days
-            local isIncome = state.section == "income"
-            local view = isIncome and incomeView or expenseView
-            local pane = panes[state.section]
-            local total = isIncome and summary.totalIncome or summary.totalExpense
-            local count = 0
-            for key2, n in pairs(summary.counts) do
-                if key2:sub(1, 1) == (isIncome and "+" or "-") then count = count + n end
+            local current = pagesByKey[state.section]
+            if current and current.ResetFilters then
+                root:CreateButton(text("finResetFilters"), function()
+                    current.ResetFilters()
+                    schedule()
+                end)
             end
-            local top = ui.tileGrid(view.tiles, pane, 0, width, 64, 150) + 10
-            local tileLabels = { isIncome and "financeTile_income" or "financeTile_expense", "financeCount", "financeTilePerDay" }
-            local tileValues = { money(total), tostring(count), money(total / days) }
-            local flowColor = total > 0 and (isIncome and C.green or C.red) or C.white
-            for i, tile in ipairs(view.tiles) do
-                tile.Set(label(tileLabels[i]), tileValues[i], i == 2 and C.white or flowColor)
-            end
-            view.chart:ClearAllPoints()
-            view.chart:SetPoint("TOPLEFT", 0, -top)
-            local series, step = finance.series(keys, period)
-            local filled = 0
-            for _, bucket in ipairs(series) do
-                if (bucket[isIncome and "income" or "expense"] or 0) > 0 then filled = filled + 1 end
-            end
-            -- Few data points: a lower chart (the full period is still shown on the time axis).
-            local chartHeight = filled <= 2 and 160 or 200
-            view.chart.Size(width, chartHeight)
-            view.chart.title:SetText(text(isIncome and "financeHeadingIncomeChart" or "financeHeadingExpenseChart"))
-            local any = view.draw(series, step)
-            view.chart.empty.Set(not any and text(isIncome and "financeEmptyIncome" or "financeEmptyExpense") or nil)
-            local values = isIncome and summary.income or summary.expense
-            local height = math.max(140, countOf(values) * ui.CATEGORY_ROW + 58)
-            view.categories:ClearAllPoints()
-            view.categories:SetPoint("TOPLEFT", 0, -(top + chartHeight + 10))
-            view.categories.Size(width, height)
-            view.categories.title:SetText(text(isIncome and "financeHeadingIncomeSources" or "financeHeadingExpenseCategories"))
-            view.drawCategories(values, summary.counts, isIncome and "+" or "-", total,
-                text(isIncome and "financeEmptyIncome" or "financeEmptyExpense"))
-            pane:SetHeight(top + chartHeight + 10 + height)
-            body:SetHeight(pane:GetHeight())
-    end
-    sectionViews.transactions = function(ctx)
-        local keys, period = ctx.keys, ctx.period
-            filterMenu.Sync()
-            local labels = { "financeColDate", "financeColCharacter", "financeColCategory", "financeColDescription", "financeColAmount" }
-            local headerWidth = header:GetWidth()
-            placeColumns(header, header.cells, headerWidth)
-            for c = 1, 5 do header.cells[c]:SetText(text(labels[c])) end
-            local rows = transactionsFor(keys, period, state.filter, (search:GetText() or ""):lower())
-            local shown = math.min(#rows, 500)
-            local rowWidth = math.max(1, txScroll:GetWidth())
-            txContent:SetSize(rowWidth, math.max(1, shown * 22))
-            txEmpty.Set(shown == 0 and text("financeEmptyTransactions") or nil)
-            for i = 1, shown do
-                local data = rows[i]
-                local row = txRows[i]
-                if not row then
-                    row = CreateFrame("Button", nil, txContent)
-                    row:SetHeight(22)
-                    row.stripe = row:CreateTexture(nil, "BACKGROUND")
-                    row.stripe:SetAllPoints()
-                    row.active = row:CreateTexture(nil, "BACKGROUND", nil, 1)
-                    row.active:SetAllPoints()
-                    row.active:SetColorTexture(0.55, 0.4, 0.08, 0.4)
-                    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-                    row.icon = row:CreateTexture(nil, "ARTWORK")
-                    row.icon:SetSize(14, 14)
-                    row.cells = {}
-                    for c = 1, 5 do row.cells[c] = ui.text(row, "GameFontHighlightSmall") end
-                    row:SetScript("OnClick", function(self) state.transaction = self.data; refresh() end)
-                    txRows[i] = row
+            root:CreateButton(text("finOptionsOpen"), function()
+                if addon.windows then
+                    addon.windows.open("settings")
                 end
-                row.data = data
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", 0, -(i - 1) * 22)
-                row:SetWidth(rowWidth)
-                row.stripe:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.04 or 0)
-                row.active:SetShown(state.transaction ~= nil and state.transaction.tx == data.tx)
-                local category = finance.category(data.tx)
-                placeColumns(row, row.cells, rowWidth)
-                row.icon:ClearAllPoints()
-                row.icon:SetPoint("LEFT", row, "LEFT", rowWidth * columns[3] + 2, 0)
-                row.icon:SetTexture(categoryIcons[category] or UNKNOWN_ICON)
-                local cells = { date("%d.%m.%Y %H:%M", data.tx.t), data.name,
-                    text("financeCategory_" .. category) .. (data.tx.o and " *" or ""), data.tx.d or "", money(data.tx.a, true) }
-                for c = 1, 5 do row.cells[c]:SetText(cells[c]) end
-                row.cells[1]:SetTextColor(C.grey[1], C.grey[2], C.grey[3])
-                row.cells[2]:SetTextColor(inventory.classColor(data.character))
-                row.cells[3]:SetTextColor(0.9, 0.85, 0.7)
-                row.cells[4]:SetTextColor(1, 1, 1)
-                ui.color(row.cells[5], finance.neutral[category] and 0 or data.tx.a)
-                row:Show()
-            end
-            for i = shown + 1, #txRows do txRows[i]:Hide() end
-            recategorize:SetText(text("financeRecategorize"))
-            recategorize:SetEnabled(state.transaction ~= nil)
-    end
-
-    -- Refresh ------------------------------------------------------------------------
-    refresh = function()
-        if not page:IsVisible() then dirty = true; return end
-        dirty = false
-        local keys = keysFor(state.selected)
-        local period = range(state.period, customRange:GetText())
-        if page.pushContext then page.pushContext() end
-        sidebarTitle:SetHeaderText(text("bankCharacters"))
-        tabs.Update(state.section)
-        periodMenu.Sync()
-        methodMenu.Sync()
-        customRange:SetShown(state.period == "custom")
-        local isTransactions = state.section == "transactions"
-        bodyScroll:SetShown(not isTransactions)
-        txPane:SetShown(isTransactions)
-        for key, pane in pairs(panes) do pane:SetShown(key == state.section) end
-
-        -- Character entries: name (class colour) + level, known gold below.
-        local characters = inventory.db().characters
-        wipe(wealthCache)
-        totalMoney = 0
-        for _, key in ipairs(allKeys()) do
-            wealthCache[key] = finance.wealth(key, state.method)
-            totalMoney = totalMoney + wealthCache[key].money
-        end
-        characterList.Refresh(ui.SIDEBAR_WIDTH - 14 - 24)
-
-        local summary = finance.summary(keys, period)
-        local w = { money = 0, bags = 0, bank = 0, total = 0, unvalued = 0 }
-        local bestBag, bestBagValue, bestBank, bestBankValue, richest, richestValue
-        for _, key in ipairs(keys) do
-            local v = wealthCache[key] or finance.wealth(key, state.method)
-            for field in pairs(w) do w[field] = w[field] + (v[field] or 0) end
-            if v.bestBag and v.bestBagValue > (bestBagValue or 0) then bestBag, bestBagValue = v.bestBag, v.bestBagValue end
-            if v.bestBank and v.bestBankValue > (bestBankValue or 0) then bestBank, bestBankValue = v.bestBank, v.bestBankValue end
-            if v.total > (richestValue or -1) then richest, richestValue = key, v.total end
-        end
-
-        -- Status bar: price source, missing prices, data age, reconciliation.
-        local parts, newest = {}, 0
-        local source = priceSource()
-        parts[#parts + 1] = source and text("financeStatusSource"):format(source) or text("financeStatusVendorOnly")
-        parts[#parts + 1] = w.unvalued > 0 and ("|cffff9933" .. text("financeStatusUnvalued"):format(w.unvalued) .. "|r")
-            or text("financeStatusComplete")
-        for _, key in ipairs(keys) do
-            local character = characters[key]
-            newest = math.max(newest, character and character.bagsAt or 0, character and character.bank and character.bank.at or 0)
-        end
-        if newest > 0 then parts[#parts + 1] = text("financeStatusUpdated"):format(date("%d.%m. %H:%M", newest)) end
-        if state.selected == inventory.currentKey() then
-            local difference = finance.reconcile(finance.db().characters[state.selected], GetMoney())
-            if difference then
-                parts[#parts + 1] = difference == 0 and text("financeReconcileOk")
-                    or ("|cffff9933" .. text("financeReconcileDiff"):format(money(difference, true)) .. "|r")
-            end
-        end
-        status.Set(parts, text("financeMethod_" .. state.method))
-        table.insert(status.tooltip, 2, text("financeMethodNote"):format(text("financeMethod_" .. state.method), w.unvalued))
-
-        -- Explicit width from the page (a just re-anchored scroll frame reports a stale size).
-        local width = math.max(300, page:GetWidth() - ui.SIDEBAR_WIDTH - 8 - 46 - 4)
-        body:SetWidth(width)
-        local figureLabels = { "financeFigureAvgProfit", "financeFigureAvgExpense", "financeFigureLargestIn",
-            "financeFigureLargestOut", "financeFigureTopIncome", "financeFigureTopExpense", "financeFigureRichest" }
-        local days = math.max(1, (period.to - period.from) / 86400)
-
-        local ctx = { keys = keys, period = period, summary = summary, w = w, width = width, days = days,
-            characters = characters, wealthCache = wealthCache, figureLabels = figureLabels, bestBag = bestBag,
-            bestBagValue = bestBagValue, bestBank = bestBank, bestBankValue = bestBankValue, richest = richest }
-        if state.section == "income" or state.section == "expense" then sectionViews.flow(ctx)
-        else sectionViews[state.section](ctx) end
-        if motif then
-            local mainHeight = page:GetHeight()
-            motif.Layout(width + 46, mainHeight, { free = mainHeight - 30 - 50 - (body:GetHeight() or mainHeight) - 8 })
-        end
-        if ledger.observe then ledger.observe("finance") end
-    end
-
-    local previous = finance.onChange
-    finance.onChange = function()
-        if previous then previous() end
-        if page:IsVisible() then refresh() else dirty = true end
-    end
-    inventory.onChange(function() if page:IsVisible() then refresh() else dirty = true end end)
-    page:SetScript("OnShow", function() finance.resetValues(); refresh() end)
-    -- Rebuild the layout only once the size has settled (no work per resize frame).
-    local pending
-    page:SetScript("OnSizeChanged", function()
-        if pending then return end
-        pending = true
-        C_Timer.After(0.05, function() pending = false; if page:IsVisible() then refresh() end end)
+            end)
+        end)
     end)
-    page.refresh = refresh
-    page.isDirty = function() return dirty end
-    -- the grey context band: the character and the period shown
+    controls.options:SetScript("OnEnter", function(self)
+        K.tooltip(self, text("finOptions"), { text("finOptionsHint") }, "ANCHOR_BOTTOM")
+    end)
+    controls.options:SetScript("OnLeave", K.hideTooltip)
+    local ORDER = { "character", "period", "custom", "method", "source", "refresh" }
+    local PRIORITY = { "character", "period", "custom", "refresh", "method", "source" }
+    local widthOf = { character = 230, period = 150, custom = 176, method = 190, source = 170, refresh = L.control }
+
+    -- width: the full width of the page; returns the x where the controls start
+    local function layoutHeader(width, section)
+        local wanted = {}
+        for _, id in ipairs(section.controls) do
+            wanted[id] = true
+        end
+        if wanted.period and state.period == "custom" then
+            wanted.custom = true
+        end
+        local compact = width < 980
+        widthOf.character = compact and 180 or 230
+        -- the two buttons grow with their text (a translation never gets cut off), so they are measured first
+        local source = model.priceSource() or text("financeStatusVendorOnly")
+        if #source > 24 then
+            source = source:sub(1, 23) .. "…"
+        end
+        controls.source:SetText(text("finPriceSourceButton"):format(source))
+        controls.source:SetWidth(170)
+        widthOf.source = controls.source:GetWidth()
+        controls.options:SetText(text("finOptions"))
+        controls.options:SetWidth(OPTIONS_WIDTH)
+        local optionsWidth = controls.options:GetWidth()
+        local budget = width - TITLE_MIN - 16 - optionsWidth - L.gap
+        local chosen, overflow, used = {}, {}, 0
+        for _, id in ipairs(PRIORITY) do
+            if wanted[id] then
+                local w = widthOf[id]
+                if used + w + L.gap <= budget or id == "custom" and chosen.period then
+                    chosen[id] = true
+                    used = used + w + L.gap
+                elseif id ~= "refresh" and id ~= "custom" then
+                    overflow[#overflow + 1] = id
+                end
+            end
+        end
+        for _, id in ipairs(ORDER) do
+            controls[id]:Hide()
+        end
+        local x = width - 6 - optionsWidth
+        controls.options:ClearAllPoints()
+        controls.options:SetPoint("TOPLEFT", header, "TOPLEFT", x, -16)
+        controls.options:Show()
+        local start = x
+        for index = #ORDER, 1, -1 do
+            local id = ORDER[index]
+            if chosen[id] then
+                local w = widthOf[id]
+                start = start - L.gap - w
+                local control = controls[id]
+                control:ClearAllPoints()
+                control:SetPoint("TOPLEFT", header, "TOPLEFT", start, id == "custom" and -19 or -16)
+                if id ~= "refresh" and id ~= "source" then
+                    control:SetWidth(w)
+                end
+                control:Show()
+            end
+        end
+        shown.overflow = overflow
+        shown.controlsLeft = start
+        return start
+    end
+
+    -- Status bar
+    -- ----------------------------------------------------------------------------------------
+    local function statusItems(section)
+        local scope = env.scope()
+        local relevant = RELEVANT[section] or {}
+        local items = {}
+        local function add(id, level, label, title, lines, target)
+            if relevant[id] then
+                items[#items + 1] =
+                    { id = id, level = level, text = label, title = title, lines = lines, target = target }
+            end
+        end
+        if not addon.modules.enabled("finance") then
+            add(
+                "module",
+                "error",
+                text("finStatusModuleOff"),
+                text("finStatusModuleOff"),
+                { text("finStatusModuleOffHint") }
+            )
+            return items
+        end
+        local wealth = model.wealth(scope)
+        local keys = wealth.keys
+        local source = model.priceSource()
+        add(
+            "source",
+            source and "ok" or "info",
+            source and text("financeStatusSource"):format(source) or text("financeStatusVendorOnly"),
+            text("finPriceSource"),
+            { text("financeMethodNote"):format(text("financeMethod_" .. state.method), wealth.unvalued) }
+        )
+        local entry = model.book(scope)
+        local book, totals = entry.book, entry.totals
+        if book and book.meta then
+            local age = time() - book.meta.at
+            local level = age <= 3600 and "ok" or age <= 86400 and "info" or "warn"
+            add(
+                "ahAge",
+                level,
+                text("finStatusAhAge"):format(addon.assets.formatLeft(age, true) or "?"),
+                text("finAhData"),
+                {
+                    text("abx_status"):format(
+                        date("%d.%m. %H:%M", book.meta.at),
+                        addon.assets.formatLeft(age, true) or "?",
+                        text(
+                            "assetsQuality_"
+                                .. (
+                                    book.unconfirmed + book.costUnknown + book.failed + book.unread > 0
+                                        and "partial"
+                                    or "ok"
+                                )
+                        )
+                    ),
+                }
+            )
+        else
+            add("ahAge", "unknown", text("finStatusNoAh"), text("finAhData"), { text("abe_never") }, "myAuctions")
+        end
+        local newest = model.dataTime(keys)
+        if newest then
+            add(
+                "inventory",
+                "ok",
+                text("financeStatusUpdated"):format(date("%d.%m. %H:%M", newest)),
+                text("finInventoryData"),
+                { text("finInventoryDataHint") }
+            )
+        else
+            add(
+                "inventory",
+                "warn",
+                text("finStatusNoInventory"),
+                text("finInventoryData"),
+                { text("finInventoryDataHint") }
+            )
+        end
+        if wealth.unvalued > 0 then
+            add(
+                "unvalued",
+                "warn",
+                text("financeStatusUnvalued"):format(wealth.unvalued),
+                text("finUnvalued"),
+                { text("finUnvaluedHint") },
+                "wealth"
+            )
+        else
+            add("unvalued", "ok", text("financeStatusComplete"), text("finUnvalued"), { text("finUnvaluedOk") })
+        end
+        local flags = wealth.flags
+        if flags.noBankData > 0 then
+            add(
+                "bank",
+                "warn",
+                text("finStatusBank"):format(flags.noBankData),
+                text("finBankData"),
+                { text("finBankDataHint") }
+            )
+        end
+        local pendingNotes = (flags.unconfirmed or 0) + (flags.noBuyout or 0) + (flags.expired or 0)
+        if pendingNotes > 0 then
+            add(
+                "auctions",
+                "info",
+                text("finStatusAuctions"):format(pendingNotes),
+                text("finAuctionData"),
+                { text("finAuctionDataHint") },
+                "myAuctions"
+            )
+        end
+        if book then
+            if book.costUnknown > 0 then
+                add(
+                    "cost",
+                    "warn",
+                    text("finStatusCostUnknown"):format(book.costUnknown),
+                    text("finCostData"),
+                    { text("finCostDataHint") }
+                )
+            elseif book.capitalEstimated > 0 then
+                add(
+                    "cost",
+                    "info",
+                    text("finStatusCostEstimated"):format(book.capitalEstimated),
+                    text("finCostData"),
+                    { text("finCostDataHint") }
+                )
+            end
+        end
+        if totals and totals.failed and totals.failed > 0 then
+            add("auctions", "error", text("abe_failed"), text("finAuctionData"), { text("abe_failedEmpty") })
+        end
+        if state.selected == inventory.currentKey() and finance.db().characters[state.selected] then
+            local difference = finance.reconcile(finance.db().characters[state.selected], GetMoney())
+            if difference and difference ~= 0 then
+                add(
+                    "reconcile",
+                    "warn",
+                    text("financeReconcileDiff"):format(K.coinsPlain(difference)),
+                    text("finReconcile"),
+                    { text("finReconcileHint") }
+                )
+            end
+        end
+        if ForeverCraftDB and ForeverCraftDB.financeTracking == false then
+            add("tracking", "error", text("finStatusTrackingOff"), text("finTracking"), { text("finTrackingHint") })
+        end
+        table.sort(items, function(a, b)
+            if SEVERITY[a.level] ~= SEVERITY[b.level] then
+                return SEVERITY[a.level] < SEVERITY[b.level]
+            end
+            return a.id < b.id
+        end)
+        return items
+    end
+
+    local function layoutStatus(width, section)
+        local items = statusItems(section)
+        local budget = width - 12
+        local x, hidden = 6, {}
+        for _, chip in ipairs(status.chips) do
+            chip:Hide()
+        end
+        status.more:Hide()
+        local MORE = 60
+        for index, item in ipairs(items) do
+            local chip = status.chips[index]
+            if not chip then
+                chip = K.chip(status)
+                status.chips[index] = chip
+            end
+            chip.Set(item.level, item.text, item.title, item.lines, item.target and function()
+                go(item.target, { filter = item.id })
+            end or nil)
+            local w = math.min(chip.natural, 300)
+            local reserve = (index < #items) and MORE or 0
+            if x + w <= budget - reserve + 6 then
+                chip.SetWidthTo(w)
+                chip:ClearAllPoints()
+                chip:SetPoint("LEFT", status, "LEFT", x, -1)
+                chip:Show()
+                x = x + w + 14
+            else
+                hidden[#hidden + 1] = item
+            end
+        end
+        if #hidden > 0 then
+            local worst = "ok"
+            local lines = {}
+            for _, item in ipairs(hidden) do
+                if SEVERITY[item.level] < SEVERITY[worst] then
+                    worst = item.level
+                end
+                lines[#lines + 1] = { item.text, "" }
+            end
+            status.more.Set(worst, ("+%d"):format(#hidden), text("finStatusMore"), lines)
+            status.more.SetWidthTo(MORE)
+            status.more:ClearAllPoints()
+            status.more:SetPoint("LEFT", status, "LEFT", x, -1)
+            status.more:Show()
+        end
+        shown.statusItems, shown.statusHidden = items, hidden
+    end
+
+    -- Pages
+    -- ----------------------------------------------------------------------------------------
+    local function pageFor(id)
+        local current = pagesByKey[id]
+        if not current then
+            current = addon.financePages[id](area, env)
+            pagesByKey[id] = current
+        end
+        return current
+    end
+
+    -- who and what period: as much as fits next to the controls (the controls themselves show the choices)
+    local function subtitleCandidates()
+        local scope = env.scope()
+        local who = state.selected == ALL and text("finAllCharacters"):format(#model.allKeys())
+            or model.characterName(state.selected)
+        local def = shown.section
+        local uses = {}
+        for _, id in ipairs(def and def.controls or {}) do
+            uses[id] = true
+        end
+        local full = { who }
+        if uses.period then
+            full[#full + 1] = text("financePeriod_" .. state.period)
+        end
+        if uses.method then
+            full[#full + 1] = text("financeMethod_" .. scope.method)
+        end
+        local list = {}
+        for count = #full, 1, -1 do
+            list[#list + 1] = table.concat(full, "  ·  ", 1, count)
+        end
+        list[#list + 1] = ""
+        return list
+    end
+
+    -- the layout and the content of the current page (one pass, no timers)
+    function render()
+        if not page:IsVisible() then
+            shown.dirty = true
+            return
+        end
+        shown.dirty = false
+        if page.pushContext then
+            page.pushContext()
+        end
+        local pageWidth, pageHeight = page:GetWidth(), page:GetHeight()
+        local section
+        for _, entry in ipairs(available) do
+            if entry.id == state.section then
+                section = entry
+            end
+        end
+        section = section or available[1]
+        state.section = section.id
+        shown.section = section
+        -- navigation
+        local collapsed = profile().navCollapsed == true or pageWidth < 760
+        local navWidth = collapsed and L.navNarrow or L.navWide
+        navBox:SetWidth(navWidth)
+        for index, button in ipairs(navButtons) do
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", navBox, "TOPLEFT", 6, -(8 + (index - 1) * (L.navRow + 2)))
+            button:SetSize(navWidth - 12, L.navRow)
+            button.SetCompact(collapsed)
+            button.SetActive(available[index].id == section.id)
+        end
+        collapse:ClearAllPoints()
+        collapse:SetPoint("BOTTOM", navBox, "BOTTOM", 0, 6)
+        local arrow = collapsed and "Next" or "Prev"
+        collapse:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. arrow .. "Page-Up")
+        collapse:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. arrow .. "Page-Down")
+        collapse:SetShown(pageWidth >= 760)
+        shown.navWidth, shown.collapsed = navWidth, collapsed
+        -- header
+        header.icon:SetTexture(section.icon)
+        local start = layoutHeader(pageWidth, section)
+        header.title:SetWidth(math.max(40, start - 52 - L.gap))
+        header.title:SetText(text("financeSection_" .. section.id))
+        local subtitleWidth = math.max(40, start - 52 - L.gap)
+        header.subtitle:SetWidth(subtitleWidth)
+        for _, candidate in ipairs(subtitleCandidates()) do
+            header.subtitle:SetText(candidate)
+            if candidate == "" or header.subtitle:GetStringWidth() <= subtitleWidth then
+                break
+            end
+        end
+        controls.character.Sync()
+        controls.period.Sync()
+        controls.method.Sync()
+        if
+            controls.custom:IsShown()
+            and controls.custom:GetText() ~= state.custom
+            and not controls.custom:HasFocus()
+        then
+            controls.custom:SetText(state.custom)
+        end
+        -- the area and the page
+        local areaWidth = math.max(300, pageWidth - navWidth - L.gap - 16)
+        local areaHeight = math.max(120, pageHeight - L.header - L.status - 2 * L.gap - 16)
+        for id, current in pairs(pagesByKey) do
+            if id ~= section.id then
+                current.frame:Hide()
+            end
+        end
+        local current = pageFor(section.id)
+        current.frame:Show()
+        local measuring = addon.perf and addon.perf.begin("finance.page." .. section.id)
+        current.Update(areaWidth, areaHeight)
+        if measuring then
+            addon.perf.finish("finance.page." .. section.id)
+        end
+        layoutStatus(pageWidth, section.id)
+        shown.areaWidth, shown.areaHeight = areaWidth, areaHeight
+        if ledger.observe then
+            ledger.observe("finance")
+        end
+    end
+
+    local scheduled = false
+    function schedule()
+        if scheduled then
+            return
+        end
+        scheduled = true
+        C_Timer.After(0.05, function()
+            scheduled = false
+            if page:IsVisible() then
+                render()
+            else
+                shown.dirty = true
+            end
+        end)
+    end
+    env.refresh = schedule
+    env.render = render
+
+    function go(section, options)
+        for _, entry in ipairs(available) do
+            if entry.id == section then
+                state.section, state.transaction = section, nil
+                local target = pageFor(section)
+                if target.Apply then
+                    target.Apply(options or {})
+                end
+                render()
+                return
+            end
+        end
+    end
+
+    model.onChange(function()
+        if page:IsVisible() then
+            schedule()
+        else
+            shown.dirty = true
+        end
+    end)
+    page:SetScript("OnShow", function()
+        finance.resetValues()
+        model.invalidate()
+        render()
+    end)
+    page:SetScript("OnSizeChanged", function()
+        schedule()
+    end)
+    page.refresh = schedule
+    page.render = render
+    page.isDirty = function()
+        return shown.dirty
+    end
+    page.state, page.shown, page.env, page.controls = state, shown, env, controls
+    page.pages = pagesByKey
+    page.regions = { header = header, status = status, nav = navBox, content = contentBox, area = area }
+
+    -- the grey context band of the docked window: the character and the period shown
     function page.context()
         local character = state.selected ~= ALL and inventory.db().characters[state.selected]
-        local span = addon.GetText()["financePeriod_" .. tostring(state.period)]
-        if not span then
-            local period = range(state.period, customRange:GetText())
-            span = period and (date("%x", period.from) .. " – " .. date("%x", period.to)) or ""
-        end
-        return { title = character and (character.name or state.selected) or text("bankAllCharacters"),
-            subtitle = span }
+        return {
+            title = character and (character.name or state.selected) or text("finAllCharactersShort"),
+            subtitle = text("financePeriod_" .. tostring(state.period)),
+        }
     end
-    local SAVED = { "selected", "section", "view", "filter", "period", "method" }
+    local SAVED = { "selected", "section", "period", "method", "custom" }
     function page.navSave()
         local data = {}
-        for _, key in ipairs(SAVED) do data[key] = state[key] end
+        for _, key in ipairs(SAVED) do
+            data[key] = state[key]
+        end
         return data, tostring(state.selected) .. ":" .. tostring(state.section)
     end
     function page.navLoad(data)
         local method = state.method
-        for _, key in ipairs(SAVED) do state[key] = data[key] end
+        for _, key in ipairs(SAVED) do
+            if data[key] ~= nil then
+                state[key] = data[key]
+            end
+        end
         state.transaction = nil
-        if method ~= state.method then finance.resetValues() end
-        refresh()
+        if method ~= state.method then
+            finance.resetValues()
+        end
+        render()
     end
     function page.navPath(data)
-        local path = { { label = text("ledgerFinance"), go = function()
-            state.selected, state.section, state.transaction = ALL, "overview", nil
-            refresh()
-        end } }
+        local path = {
+            {
+                label = text("ledgerFinance"),
+                go = function()
+                    state.selected, state.section, state.transaction = ALL, "overview", nil
+                    render()
+                end,
+            },
+        }
         if data.selected ~= ALL then
             local character = inventory.db().characters[data.selected]
-            path[#path + 1] = { label = character and character.name or tostring(data.selected), go = function()
-                state.section, state.transaction = "overview", nil
-                refresh()
-            end }
+            path[#path + 1] = {
+                label = character and character.name or tostring(data.selected),
+                go = function()
+                    state.section, state.transaction = "overview", nil
+                    render()
+                end,
+            }
         end
         path[#path + 1] = { label = text("financeSection_" .. data.section) }
         return path
     end
+    page.sections = available
 end
 
 StaticPopupDialogs["FOREVERCRAFT_CONFIRM_FINANCE_DELETE"] = {
-    text = "%s", button1 = ACCEPT, button2 = CANCEL, timeout = 0, whileDead = true, hideOnEscape = true,
+    text = "%s",
+    button1 = ACCEPT,
+    button2 = CANCEL,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
     showAlert = true,
     OnAccept = function(_, key)
         local characters = finance.db().characters
-        if key == ALL then wipe(characters) else characters[key] = nil end
-        if finance.onChange then finance.onChange() end
+        if key == ALL then
+            wipe(characters)
+        else
+            characters[key] = nil
+        end
+        if finance.onChange then
+            finance.onChange()
+        end
     end,
 }
 
@@ -1043,7 +870,7 @@ function ledger.confirmFinanceReset(key)
 end
 ledger.ALL = ALL
 ledger.financeRetentions = retentions
-ledger.financePeriods = periods
+ledger.financePeriods = model.PERIODS
 
 function addon.AttachFinance(root, closeOthers, nativeHeader)
     return ledger.attach(root, closeOthers, nativeHeader, "finance")
@@ -1051,8 +878,13 @@ end
 
 ledger.addPage("finance", "ledgerFinance", ledger.buildFinance, FINANCE_ICON)
 ledger.pages[#ledger.pages].description = "navFinanceDesc"
+ledger.pages[#ledger.pages].defaultSize = { 1200, 760 }
 
 SLASH_FOREVERCRAFTFINANCE1 = "/fcfinance"
 SlashCmdList.FOREVERCRAFTFINANCE = function()
-    if ledger.frame and ledger.frame:IsShown() then ledger.frame:Hide() else ledger.show("finance") end
+    if ledger.frame and ledger.frame:IsShown() then
+        ledger.frame:Hide()
+    else
+        ledger.show("finance")
+    end
 end

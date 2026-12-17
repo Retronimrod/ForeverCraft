@@ -39,6 +39,13 @@ local function pair(list, left, right, r, g, b)
     list[#list + 1] = { left = left, right = right, r = r, g = g, b = b, r2 = 1, g2 = 1, b2 = 1 }
 end
 
+-- an auction net figure says when its fee is only a guess
+local function netLabel()
+    local label = text("economyNet")
+    local status = addon.AuctionCut and select(2, addon.AuctionCut())
+    return status == "estimated" and label .. " " .. text("pxFeeEstimated") or label
+end
+
 function addon.BuildEconomyLines(evaluation, on, detail)
     local list = {}
     local haveAny = false
@@ -51,13 +58,13 @@ function addon.BuildEconomyLines(evaluation, on, detail)
         if evaluation.auctionGross then
             pair(list, text("economyAuction"), GetMoneyString(evaluation.auctionGross), 1, 1, 1)
             if on("net") and evaluation.auctionNet then
-                pair(list, "  " .. text("economyNet"), GetMoneyString(evaluation.auctionNet), 0.75, 0.75, 0.75)
+                pair(list, "  " .. netLabel(), GetMoneyString(evaluation.auctionNet), 0.75, 0.75, 0.75)
             end
             if on("age") and evaluation.auctionAge then
                 line(list, text("economyAge"):format(evaluation.auctionAge), 0.55, 0.55, 0.55)
             end
             haveAny = true
-        elseif not evaluation.tradeable then
+        elseif evaluation.tradeable == false then
             line(list, text("economyNotTradeable"), 0.6, 0.6, 0.6)
         else
             line(list, text("economyAuctionUnknown"), 0.6, 0.6, 0.6)
@@ -73,7 +80,7 @@ function addon.BuildEconomyLines(evaluation, on, detail)
                 and text("economyDisenchantEmpirical"):format(disenchant.sampleSize) or text("economyDisenchant")
             pair(list, label, GetMoneyString(disenchant.gross), 1, 1, 1)
             if on("net") and evaluation.disenchantNet then
-                pair(list, "  " .. text("economyNet"), GetMoneyString(evaluation.disenchantNet), 0.75, 0.75, 0.75)
+                pair(list, "  " .. netLabel(), GetMoneyString(evaluation.disenchantNet), 0.75, 0.75, 0.75)
             end
             if disenchant.source == "empirical" and not disenchant.confident then
                 local minimum = addon.GetDisenchantMinimumSample()
@@ -150,11 +157,30 @@ function addon.EmitTooltipLines(tooltip, headingKey, list)
     end
 end
 
+-- A tooltip is rebuilt on every refresh (modifier key, mouse jitter, bag updates). The prices behind it are memoised
+-- per
+-- second (addon.prices), so the evaluation of one item link is kept for the same second too: same result, no new work.
+local evaluated, evaluatedAt = {}, nil
+local function evaluate(itemLink)
+    local stamp = time() .. ":" .. (addon.prices and addon.prices.revision and addon.prices.revision() or 0)
+    if stamp ~= evaluatedAt then evaluated, evaluatedAt = {}, stamp end
+    local entry = evaluated[itemLink]
+    if entry == nil then
+        -- item data that is not loaded yet is not kept for longer than the second
+        entry = addon.EvaluateItem(itemLink) or false
+        evaluated[itemLink] = entry
+    end
+    return entry or nil
+end
+
 local function addEconomyLines(tooltip, itemLink)
     local config = addon.tooltipConfig
     -- nothing to show: nothing is evaluated (the price lookup is the expensive part)
     if not config.anyOn({ "vendor", "auction", "disenchant", "recommendation" }) then return end
-    local evaluation = addon.EvaluateItem(itemLink)
+    local perf = addon.perf
+    local measuring = perf and perf.begin("tooltip.economy")
+    local evaluation = evaluate(itemLink)
+    if measuring then perf.finish("tooltip.economy") end
     if not evaluation then return end
     local detail = { show = config.detailShown(), keyName = config.modifierName() }
     addon.EmitTooltipLines(tooltip, "economyHeading", addon.BuildEconomyLines(evaluation, config.on, detail))

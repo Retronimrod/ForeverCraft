@@ -573,7 +573,7 @@ local function professionEntry(owner, professionID)
 end
 
 -- Facts the client showed while the profession was open (the schematic may be unavailable
--- later): ForeverCraftDB.recipeFacts[recipeID] = { min, max, cooldown, build }.
+-- later): ForeverCraftDB.recipeFacts[recipeID] = { min, max, cooldown, gray, build }.
 local function clientBuild()
     return GetBuildInfo and select(2, GetBuildInfo()) or nil
 end
@@ -592,12 +592,47 @@ function book.recordFacts(recipeID, schematic, cooldown)
     if not minimum and not running then return end
     local old = book.recipeFacts(recipeID) or {}
     local entry = { min = minimum or old.min, max = positive(schematic and schematic.quantityMax) or old.max,
-        cooldown = running and true or old.cooldown, build = clientBuild() }
-    if entry.min == old.min and entry.max == old.max and entry.cooldown == old.cooldown then return end
+        cooldown = running and true or old.cooldown, gray = old.gray, build = clientBuild() }
+    if entry.min == old.min and entry.max == old.max and entry.cooldown == old.cooldown
+        and entry.gray == old.gray then return end
     ForeverCraftDB.recipeFacts = ForeverCraftDB.recipeFacts or {}
     ForeverCraftDB.recipeFacts[recipeID] = entry
     records[recipeID] = nil
 end
+
+-- The grey value (maxTrivialLevel) the client reported for a recipe, as saved while the profession window answered
+-- (same build). `live` also asks the open window. The client's value is binding for every skill decision. The saved
+-- value is the default: the planner asks thousands of times and must not call into the client each time.
+function book.clientGray(recipeID, live)
+    if live and recipeID then
+        local trade = C_TradeSkillUI
+        if trade and trade.GetRecipeInfo then
+            local ok, info = pcall(trade.GetRecipeInfo, recipeID)
+            local value = ok and type(info) == "table" and positive(info.maxTrivialLevel)
+            if value then return value, "client" end
+        end
+    end
+    local entry = book.recipeFacts(recipeID)
+    if entry and entry.gray then return entry.gray, "clientSaved" end
+end
+
+-- Saved once per recipe and build; a changed value replaces the old one and drops the cached record.
+function book.recordGray(recipeID, gray, quiet)
+    gray = positive(gray)
+    if not (ForeverCraftDB and recipeID and gray) then return end
+    local old = book.recipeFacts(recipeID)
+    if old and old.gray == gray then return end
+    ForeverCraftDB.recipeFacts = ForeverCraftDB.recipeFacts or {}
+    local entry = old or { build = clientBuild() }
+    entry.gray = gray
+    ForeverCraftDB.recipeFacts[recipeID] = entry
+    records[recipeID] = nil
+    if not quiet then changed() end
+    return true
+end
+
+-- For callers that record many values quietly.
+function book.notifyChanged() changed() end
 
 -- Name of the NPC the player is talking to, keyed by the id in its GUID.
 function book.recordNPC()

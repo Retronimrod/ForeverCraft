@@ -17,11 +17,125 @@ local _, addon = ...
 
 local MIN_EMPIRICAL_SAMPLE = 5
 
-function addon.GetAuctionCutMultiplier()
+-- Auction house cut ----------------------------------------------------------------------------------------
+-- The client offers no call that tells the cut. What is known about it, best first:
+--   "configured"  a percentage the player entered (/fcscan cut 5)
+--   "measured"    several of the player's own sale invoices that agree with each other
+--   "estimated"   Auctionator's constant, else the long-standing 5 % (a guess, shown as such)
+-- The deposit is a different thing and never part of this figure.
+local CUT_SAMPLES_NEEDED, CUT_SAMPLES_KEPT, CUT_MIN_BID = 3, 20, 100
+
+local function sampleRate(sample) return math.floor(sample.consignment * 100 / sample.bid + 0.5) end
+
+-- One seller invoice. Only an invoice whose own figures add up is used; the same one counts once.
+function addon.RecordAuctionInvoice(bid, deposit, consignment, money)
+    if not ForeverCraftDB then return false end
+    for _, value in ipairs({ bid, deposit, consignment, money }) do
+        if type(value) ~= "number" or value < 0 then return false end
+    end
+    if bid < CUT_MIN_BID or consignment <= 0 or consignment >= bid or money ~= bid + deposit - consignment then
+        return false
+    end
+    local samples = ForeverCraftDB.auctionCutSamples or {}
+    ForeverCraftDB.auctionCutSamples = samples
+    -- 0.1.225: a sample belongs to the market it was measured in (older samples have none and count everywhere)
+    local market = addon.prices and addon.prices.marketKey and addon.prices.marketKey() or nil
+    for _, sample in ipairs(samples) do
+        if sample.bid == bid and sample.deposit == deposit and sample.consignment == consignment
+            and (sample.market == nil or market == nil or sample.market == market) then return false end
+    end
+    samples[#samples + 1] = { bid = bid, deposit = deposit, consignment = consignment, market = market }
+    while #samples > CUT_SAMPLES_KEPT do table.remove(samples, 1) end
+    return true
+end
+
+-- the samples that count for one market (the current one without an argument)
+local function marketSamples(market)
+    local all = ForeverCraftDB and ForeverCraftDB.auctionCutSamples
+    if type(all) ~= "table" then return {} end
+    market = market or (addon.prices and addon.prices.marketKey and addon.prices.marketKey()) or nil
+    local list = {}
+    for _, sample in ipairs(all) do
+        if sample.market == nil or market == nil or sample.market == market then list[#list + 1] = sample end
+    end
+    return list
+end
+
+-- Percent, number of samples; nil while there are too few or they disagree (e.g. a neutral auction house).
+function addon.MeasuredAuctionCut(market)
+    local samples = marketSamples(market)
+    if #samples < CUT_SAMPLES_NEEDED then return nil, #samples end
+    local rate = sampleRate(samples[1])
+    for _, sample in ipairs(samples) do
+        if sampleRate(sample) ~= rate or math.abs(sample.consignment - sample.bid * rate / 100) > 1 then
+            return nil, #samples
+        end
+    end
+    return rate, #samples
+end
+
+-- multiplier (share of the sale that is paid out), status, origin
+function addon.AuctionCut()
+    local percent = ForeverCraftDB and tonumber(ForeverCraftDB.auctionCutPercent)
+    if percent and percent >= 0 and percent < 100 then return 1 - percent / 100, "configured", "player" end
+    local measured = addon.MeasuredAuctionCut()
+    if measured then return 1 - measured / 100, "measured", "invoices" end
     local constants = Auctionator and Auctionator.Constants
     local value = constants and constants.AfterAHCut
-    if type(value) == "number" and value > 0 and value <= 1 then return value end
-    return 0.95
+    if type(value) == "number" and value > 0 and value <= 1 then return value, "estimated", "Auctionator" end
+    return 0.95, "estimated", "fallback"
+end
+
+function addon.GetAuctionCutMultiplier()
+    return (addon.AuctionCut())
+end
+
+-- Can an item be sold to other players? ------------------------------------------------------------------------
+-- "yes", "no", "loading" (the client was asked for the item data) or "unknown". Missing data is never "yes".
+local TRADEABLE_BINDS = { [0] = "yes", [2] = "yes", [3] = "yes", [1] = "no", [4] = "no", [7] = "no", [8] = "no",
+    [9] = "no" }
+local pending, failed, waiting, factListeners, loader = {}, {}, 0, {}, nil
+
+function addon.OnItemFacts(callback) factListeners[#factListeners + 1] = callback end
+
+local function bindOf(item)
+    local get = C_Item and C_Item.GetItemInfo
+    if get then return (select(14, get(item))) end
+end
+
+local function onItemLoaded(_, _, itemID, success)
+    if not pending[itemID] then return end
+    pending[itemID], waiting = nil, waiting - 1
+    if waiting == 0 then loader:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
+    -- answered without the binding: do not ask again
+    if success == false or bindOf(itemID) == nil then failed[itemID] = true return end
+    for _, callback in ipairs(factListeners) do callback(itemID) end
+end
+
+function addon.Tradeability(item)
+    local bind = bindOf(item)
+    if bind ~= nil then return TRADEABLE_BINDS[bind] or "unknown" end
+    local itemID = type(item) == "number" and item or tonumber(tostring(item):match("item:(%d+)"))
+    if not itemID or failed[itemID] or not (C_Item and C_Item.RequestLoadItemDataByID) or not CreateFrame then
+        return "unknown"
+    end
+    if not pending[itemID] then
+        if not loader then
+            loader = CreateFrame("Frame")
+            loader:SetScript("OnEvent", onItemLoaded)
+        end
+        if waiting == 0 then loader:RegisterEvent("GET_ITEM_INFO_RECEIVED") end
+        pending[itemID], waiting = true, waiting + 1
+        C_Item.RequestLoadItemDataByID(itemID)
+    end
+    return "loading"
+end
+
+-- The cut of one sale in copper. The observed rounding of the client is down (floor): 5 % of 1009 is 50, of 22275
+-- is 1113 (eight real invoices). The deposit is a different thing and never part of it.
+function addon.AuctionFee(gross)
+    if type(gross) ~= "number" or gross <= 0 then return nil end
+    return math.floor(gross * (1 - addon.GetAuctionCutMultiplier()) + 1e-6)
 end
 
 function addon.NetAuctionValue(gross)
@@ -225,7 +339,7 @@ end
 -- Price freshness -------------------------------------------------------------------------
 -- Auctionator reports the age of a price in days only. The time of day is known for the
 -- prices that were written while ForeverCraft was running.
-addon.PRICE_FRESH_SECONDS = 3600
+addon.PRICE_FRESH_SECONDS = addon.prices and addon.prices.FRESH.current or 1800
 local PRICE_MEMORY = 86400
 local priceListeners = {}
 
@@ -239,17 +353,18 @@ function addon.RecordPriceSeen(key)
     for _, callback in ipairs(priceListeners) do callback(id) end
 end
 
--- "current" (at most 60 minutes), "stale" (older) or "unknown" (no time known).
+-- "current" (at most 30 minutes), "stale" (older) or "unknown" (no time known), of the price a lookup would use.
+-- prices.status() tells the finer steps.
 function addon.PriceState(itemID)
+    local info = addon.prices and addon.prices.lookup(itemID)
+    if info then
+        if not info.age then return "unknown" end
+        return info.age <= addon.PRICE_FRESH_SECONDS and "current" or "stale", info.age
+    end
     local seen = ForeverCraftDB and ForeverCraftDB.priceSeen and ForeverCraftDB.priceSeen[itemID]
     if seen then
         local seconds = time() - seen
         return seconds <= addon.PRICE_FRESH_SECONDS and "current" or "stale", seconds
-    end
-    -- the own scan knows the time of day of its prices
-    local info = addon.prices and addon.prices.lookup(itemID)
-    if info and info.source == "ForeverCraft" and info.age then
-        return info.age <= addon.PRICE_FRESH_SECONDS and "current" or "stale", info.age
     end
     local days = addon.GetAuctionAge and addon.GetAuctionAge(itemID)
     if days and days >= 1 then return "stale", days * 86400 end
@@ -405,9 +520,11 @@ function addon.EvaluateItem(itemLink, stackCount)
     stackCount = stackCount or 1
     local itemInfo = { C_Item.GetItemInfo(itemLink) }
     if not itemInfo[1] then return nil end
-    local bindType = itemInfo[14]
-    local tradeable = bindType ~= 1
     local itemID = C_Item.GetItemInfoInstant(itemLink)
+    local state = addon.Tradeability(itemLink)
+    -- nil: not known (yet); only a confirmed "yes" is priced
+    local tradeable
+    if state == "yes" then tradeable = true elseif state == "no" then tradeable = false end
 
     local vendorGross = addon.GetVendorValue(itemLink, stackCount)
     local auctionGross, auctionSource, auctionAge, auctionInfo

@@ -4,7 +4,7 @@
 ## Category: Professions
 ## IconTexture: Interface\AddOns\ForeverCraft\Art\ForeverCraftIcon
 ## Notes: Wider professions window and a reagent planner for WoW Forever.
-## Version: 0.1.223
+## Version: 0.1.229
 ## OptionalDeps: TradeSkillMaster, Auc-Advanced, Auctionator, ProfessionDB, ForeverData
 ## AllowLoadGameType: forever
 ## SavedVariables: ForeverCraftDB, ForeverCraftDisenchantLog, ForeverCraftDisenchant, ForeverCraftInventory, ForeverCraftFinance, ForeverCraftPrices
@@ -15,6 +15,7 @@ Profile.lua
 Modules.lua
 Layout.lua
 TooltipConfig.lua
+Perf.lua
 ClientLocales.lua
 CraftLocales.lua
 GearLocales.lua
@@ -25,6 +26,9 @@ ForeverDataLocales.lua
 Prices.lua
 SettingsLocales.lua
 LayoutLocales.lua
+AssetLocales.lua
+AuctionBookLocales.lua
+FinanceLocales.lua
 Changelog.lua
 DesignLocales.lua
 DesignI18n.lua
@@ -37,11 +41,17 @@ GearUI.lua
 Economy.lua
 Inventory.lua
 Finance.lua
+Assets.lua
+PriceBook.lua
+Costing.lua
+CostCapture.lua
+AuctionBook.lua
 SkillThresholdData.lua
 RecipeSnapshot.lua
 SkillScale.lua
 SideShopping.lua
 AuctionScan.lua
+AuctionDiag.lua
 DisenchantLocales.lua
 DisenchantModel.lua
 DisenchantView.lua
@@ -53,9 +63,22 @@ Navigation.lua
 SettingsUI.lua
 LayoutEdit.lua
 LayoutSettings.lua
+ReportWindow.lua
 LayoutDiag.lua
 Intro.lua
 Bank.lua
+FinanceKit.lua
+FinanceTable.lua
+FinanceChart.lua
+FinanceBlocks.lua
+FinanceModel.lua
+FinanceExport.lua
+FinanceAssets.lua
+FinanceOverview.lua
+FinanceWealth.lua
+FinanceFlow.lua
+FinanceAuctionDetail.lua
+FinanceAuctions.lua
 FinanceView.lua
 Fishing.lua
 WorkshopLog.lua
@@ -80,3 +103,4 @@ OfferLocales.lua
 OfferUI.lua
 PlanCompanion.lua
 Core.lua
+SkillDiag.lua

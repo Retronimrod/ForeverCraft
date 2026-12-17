@@ -1087,7 +1087,9 @@ function addon.BuildRouteView(parent, onTraining)
         local footer = guide.footer(shown)
         local stale = not route and state.result and state.revision ~= addon.planner.revision()
         if stale then table.insert(list, 1, text("gdStale")) end
-        if tracked and tracked.recalculate then table.insert(list, 1, text("trRecalc")) end
+        local noticeLine = route and addon.tracker.noticeText(route.notice)
+        if tracked and tracked.recalculate and not noticeLine then table.insert(list, 1, text("trRecalc")) end
+        if noticeLine then table.insert(list, 1, noticeLine) end
         notes:SetShown(#list > 0)
         notes.lines, notes.footer = list, footer
         local headWidth = width - 56

@@ -15,6 +15,16 @@ addon.auctionScan = scan
 local LOCALES = { "enUS", "deDE", "frFR", "esES", "ptBR", "ruRU", "koKR", "zhTW", "itIT", "zhCN" }
 -- luacheck: push max_line_length 200
 local texts = {
+    diagUnavailable = { "The diagnosis window could not be opened. Restart WoW completely and check the version.",
+        "Das Diagnosefenster ließ sich nicht öffnen. WoW vollständig neu starten und die Version prüfen.",
+        "La fenêtre de diagnostic n'a pas pu s'ouvrir. Redémarrez WoW et vérifiez la version.",
+        "No se pudo abrir la ventana de diagnóstico. Reinicia WoW y comprueba la versión.",
+        "Não foi possível abrir a janela de diagnóstico. Reinicie o WoW e verifique a versão.",
+        "Не удалось открыть окно диагностики. Перезапустите WoW и проверьте версию.",
+        "진단 창을 열 수 없습니다. WoW를 다시 시작하고 버전을 확인하세요.",
+        "無法開啟診斷視窗。請完全重新啟動 WoW 並檢查版本。",
+        "Impossibile aprire la finestra di diagnosi. Riavvia WoW e controlla la versione.",
+        "无法打开诊断窗口。请完全重新启动 WoW 并检查版本。" },
     scanButton = { "Scan auction house", "Auktionshaus scannen", "Scanner l'HV", "Escanear la casa de subastas",
         "Varrer a casa de leilões", "Сканировать аукцион", "경매장 스캔", "掃描拍賣場", "Scansiona la casa d'aste",
         "扫描拍卖行" },
@@ -273,8 +283,10 @@ local function setView(phase, kind, done, total, message)
 end
 
 local function finish(message, ok, kind, done, total)
+    if not ok and addon.auctionDiag then addon.auctionDiag.scanFailed(kind, message) end
+    run.probe = nil
     run.state, run.token = "idle", run.token + 1
-    run.staging, run.queue = nil, nil
+    run.staging, run.queue, run.stage = nil, nil, nil
     setView(ok and "done" or "failed", kind, done, total, message)
 end
 
@@ -341,16 +353,19 @@ end
 -- Full scan -------------------------------------------------------------------------------------------------------
 local function readInfo(index)
     local AH = C_AuctionHouse
-    local first, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID, hasAll = AH.GetReplicateItemInfo(index)
+    local first, _, count, _, _, _, _, minBid, _, buyout, _, _, _, owner, ownerFull, _, itemID, hasAll =
+        AH.GetReplicateItemInfo(index)
+    local name = first
     if type(first) == "table" then
         count, buyout = first.count or first.quantity, first.buyoutPrice or first.buyout
-        itemID, hasAll = first.itemID, true
+        itemID, hasAll, owner, ownerFull = first.itemID, true, first.owner, first.ownerFullName
+        name = first.name
     end
     if not itemID and AH.GetReplicateItemLink then
         local link = AH.GetReplicateItemLink(index)
         if link then itemID = tonumber(tostring(link):match("item:(%d+)")) end
     end
-    return itemID, count, buyout, hasAll
+    return itemID, count, buyout, hasAll, owner or ownerFull, name, minBid
 end
 
 -- Every entry of the list lands in exactly one of these counters (so they add up to the list size):
@@ -362,36 +377,73 @@ end
 local function newStats() return { used = 0, incomplete = 0, noBuyout = 0, noItem = 0, badCount = 0 } end
 
 local function commit(staging, total, stats, started)
+    local commitStart = debugprofilestop and debugprofilestop()
+    local measuring = addon.perf and addon.perf.begin("scan.commit")
     local market = prices.market(prices.marketKey(), true)
     local items = 0
     for _ in pairs(staging) do items = items + 1 end
     local skipped = stats.noItem + stats.badCount
     market.items, market.seen = staging, {}
-    market.full = { at = time(), auctions = stats.used, total = total, items = items }
+    local full = { at = time(), auctions = stats.used, total = total, items = items }
+    market.full = full
     prices.invalidate()
+    -- 0.1.227: the price levels of the wanted items, written in time slices (nothing of this blocks the scan result)
+    local stage = run.stage
+    run.stage = nil
+    if stage then
+        local metrics = run.metrics
+        local okLevels, errLevels = pcall(prices.levels.commitFull, stage, full.at, { gap = skipped }, function(done)
+            full.levels, full.levelsOwnNames, full.levelsPartial = done.items, done.ownNames, not done.wantedComplete or nil
+            if metrics then metrics.levelItems, metrics.levelSteps, metrics.levelMs = done.items, done.steps, done.ms end
+            trace(("price levels: %d items, %d own pieces recognised by name%s"):format(done.items, done.ownNames,
+                done.wantedComplete and "" or " (wanted list was not complete)"))
+        end)
+        if not okLevels then trace("price levels failed: " .. tostring(errLevels)) end
+    end
     local sum = stats.used + stats.noBuyout + skipped
     trace(("processing took %.1f s"):format(GetTime() - started))
+    if run.probe then
+        run.probe.finish(staging, total, stats, { waited = started - (run.calledAt or started),
+            processing = GetTime() - started })
+        run.probe = nil
+    end
     trace(("reasons: price taken %d (of these %d with incomplete item info), without instant buy %d, "
         .. "no item id %d, no stack size %d - sum %d of %d%s"):format(stats.used, stats.incomplete, stats.noBuyout,
         stats.noItem, stats.badCount, sum, total, sum == total and "" or "  MISMATCH"))
     trace(("commit: %d auctions, %d items"):format(stats.used, items))
     local message = text("scanDone"):format(stats.used, items)
     if skipped > 0 then message = message .. "  " .. text("scanSkipped"):format(skipped) end
+    local metrics = run.metrics
+    if metrics then
+        metrics.items, metrics.processing = items, GetTime() - started
+        scan.metrics, run.metrics = metrics, nil
+    end
     finish(message, true, "full", total, total)
     if addon.RefreshShoppingPrices then addon.RefreshShoppingPrices() end
+    if metrics and commitStart then metrics.commit = debugprofilestop() - commitStart end
+    if measuring then addon.perf.finish("scan.commit") end
 end
 
 -- the work is spread over frames by time, not by count: a fixed block per frame made 378,000 entries last
--- many seconds
-local BUDGET_MS = 8
+-- many seconds. 0.1.229: the time per frame is no longer a fixed 8 ms but comes from the shared budget (addon.perf):
+-- 60 % of the real frame time, at most 6 ms, less while moving, in combat or at a low frame rate. The clock is read
+-- every 16 entries (a fixed 64 let one frame overshoot by about 2 ms: the client call per entry is the expensive part).
+local CHECK_EVERY = 16
+local PAINT_SECONDS = 0.2
 
 local function readChunk(token, from, total, staging, stats, started)
     if token ~= run.token then return end
     local index = from
+    local stage = run.stage
     local clock = debugprofilestop
-    local limit = clock and clock() + BUDGET_MS
+    local perf = addon.perf
+    local limit, budget
+    if perf and clock then limit, budget = perf.slice("scan") end
+    local chunkStart = limit and clock() or nil
+    local measuring = perf and perf.begin("scan.chunk")
     while index <= total do
-        local itemID, count, buyout, hasAll = readInfo(index)
+        local itemID, count, buyout, hasAll, owner, name, minBid = readInfo(index)
+        if run.probe then run.probe.add(index, itemID, count, buyout, hasAll, owner, name, minBid) end
         if not itemID then
             stats.noItem = stats.noItem + 1
         elseif not count or count <= 0 then
@@ -400,6 +452,7 @@ local function readChunk(token, from, total, staging, stats, started)
             stats.noBuyout = stats.noBuyout + 1
         else
             local unit = math.max(1, math.floor(buyout / count + 0.5))
+            if stage and stage.wanted[itemID] then stage.add(itemID, count, buyout, owner) end
             local known = staging[itemID]
             if not known or unit < known then staging[itemID] = unit end
             stats.used = stats.used + 1
@@ -407,13 +460,28 @@ local function readChunk(token, from, total, staging, stats, started)
         end
         index = index + 1
         if limit then
-            if index % 64 == 0 and clock() >= limit then break end
+            if index % CHECK_EVERY == 0 and clock() >= limit then break end
         elseif index - from >= CHUNK then
             break
         end
     end
+    if measuring then perf.finish("scan.chunk") perf.count("scan.entries", index - from) end
+    local metrics = run.metrics
+    if metrics and chunkStart then
+        local used = perf.spend(chunkStart)
+        metrics.frames, metrics.cpu = metrics.frames + 1, metrics.cpu + used
+        if used > metrics.maxFrame then metrics.maxFrame = used end
+        metrics.budgetSum, metrics.lastBudget = metrics.budgetSum + (budget or 0), budget
+        if perf.inCombat() then metrics.combatFrames = metrics.combatFrames + 1 end
+        if perf.isMoving() then metrics.movingFrames = metrics.movingFrames + 1 end
+    end
     if index > total then return commit(staging, total, stats, started) end
-    setView("reading", "full", index - 1, total)
+    -- the bar is repainted a few times per second, not every frame
+    local stamp = GetTime()
+    if not run.paintedAt or stamp - run.paintedAt >= PAINT_SECONDS then
+        run.paintedAt = stamp
+        setView("reading", "full", index - 1, total)
+    end
     C_Timer.After(0, function() readChunk(token, index, total, staging, stats, started) end)
 end
 
@@ -453,6 +521,12 @@ local function beginReading()
         return
     end
     run.state = "reading"
+    run.stage = prices.levels and prices.levels.newStage() or nil
+    run.probe = addon.auctionDiag and addon.auctionDiag.scanProbe()
+    -- what /fcperf report shows about the last scan (a handful of counters per frame, always kept)
+    run.metrics = { entries = total, waited = now - (run.calledAt or now), frames = 0, cpu = 0, maxFrame = 0, budgetSum = 0,
+        combatFrames = 0, movingFrames = 0 }
+    run.paintedAt = nil
     readChunk(token, 1, total, {}, newStats(), now)
 end
 
@@ -467,6 +541,8 @@ function scan.startFull()
     local left = scan.cooldownLeft()
     if left > 0 then return say(text("scanCooldownChat"):format(mmss(left))) end
     say(text("scanStarted"))
+    -- the items that get price levels (known recipes, shopping list, own auctions) are collected while the client prepares
+    if prices.levels then pcall(prices.levels.prepare) end
     run.token, run.state = run.token + 1, "waiting"
     local token = run.token
     setView("waiting", "full")
@@ -626,7 +702,9 @@ nextItem = function(token)
     end)
 end
 
-function scan.startList()
+-- items: a list of item ids to search one by one (the shopping list when nil). One request per item, only after the
+-- player asked (a button or /fcscan list); 0.1.226: "My auctions" asks for the items of the own auctions this way.
+function scan.startList(items)
     local AH = C_AuctionHouse
     if run.state ~= "idle" then return say(text("scanBusy")) end
     if not scan.open then return say(text("scanNotOpen")) end
@@ -634,7 +712,7 @@ function scan.startList()
         say(text("scanUnsupported"))
         return setView("failed", "list", 0, 0, text("scanUnsupported"))
     end
-    local list = listItems()
+    local list = items or listItems()
     if #list == 0 then return setView("failed", "list", 0, 0, text("scanListEmpty")) end
     run.token, run.state = run.token + 1, "targeted"
     setView("list", "list", 0, #list)
@@ -679,8 +757,10 @@ frame:SetScript("OnEvent", function(_, event, arg)
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         onReplicate()
     elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+        if prices.levels then pcall(prices.levels.noteSearch, "commodity", arg) end
         onSearchResult(arg)
     elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
+        if prices.levels and type(arg) == "table" then pcall(prices.levels.noteSearch, "item", arg) end
         local itemID = type(arg) == "table" and arg.itemID or arg
         onSearchResult(itemID)
     elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" and run.state == "targeted" then
@@ -692,31 +772,33 @@ frame:SetScript("OnEvent", function(_, event, arg)
 end)
 
 -- Diagnostics: what this client really has ---------------------------------------------------------------------------
-function scan.diagnose()
+-- emit: where the lines go (the diagnosis window collects them); without it they are printed to the chat
+function scan.diagnose(emit)
+    local out = emit or say
     local AH = rawget(_G, "C_AuctionHouse")
-    say("C_AuctionHouse:", AH and "present" or "MISSING")
+    out("C_AuctionHouse:", AH and "present" or "MISSING")
     if AH then
         for _, name in ipairs({ "ReplicateItems", "GetNumReplicateItems", "GetReplicateItemInfo",
             "GetReplicateItemLink",
             "SendSearchQuery", "SendBrowseQuery", "MakeItemKey", "GetNumCommoditySearchResults",
             "GetCommoditySearchResultInfo", "HasFullCommoditySearchResults", "RequestMoreCommoditySearchResults",
             "GetNumItemSearchResults", "GetItemSearchResultInfo", "IsThrottledMessageSystemReady" }) do
-            say(("  C_AuctionHouse.%s: %s"):format(name, type(AH[name])))
+            out(("  C_AuctionHouse.%s: %s"):format(name, type(AH[name])))
         end
     end
     for _, name in ipairs({ "QueryAuctionItems", "GetNumAuctionItems", "GetAuctionItemInfo", "CanSendAuctionQuery" }) do
-        say(("  legacy %s: %s"):format(name, type(rawget(_G, name))))
+        out(("  legacy %s: %s"):format(name, type(rawget(_G, name))))
     end
-    say("  AuctionHouseFrame:", rawget(_G, "AuctionHouseFrame") and "present" or "missing")
-    say("  TSM_API:", prices.tsmAvailable() and "GetCustomPriceValue present" or "not available")
-    say("  Auctionator.API.v1:", prices.available("Auctionator") and "present" or "not available")
-    say("  AucAdvanced.API:", prices.available("Auctioneer") and "present" or "not available")
-    say("  market:", prices.marketKey(), "- AH open:", tostring(scan.open and true or false))
+    out("  AuctionHouseFrame:", rawget(_G, "AuctionHouseFrame") and "present" or "missing")
+    out("  TSM_API:", prices.tsmAvailable() and "GetCustomPriceValue present" or "not available")
+    out("  Auctionator.API.v1:", prices.available("Auctionator") and "present" or "not available")
+    out("  AucAdvanced.API:", prices.available("Auctioneer") and "present" or "not available")
+    out("  market:", prices.marketKey(), "- AH open:", tostring(scan.open and true or false))
     if scan.open and AH and AH.GetNumReplicateItems then
-        say("  replicate items now:", tostring(AH.GetNumReplicateItems()))
+        out("  replicate items now:", tostring(AH.GetNumReplicateItems()))
         if (AH.GetNumReplicateItems() or 0) > 0 then
             local first = AH.GetReplicateItemInfo(1)
-            say("  GetReplicateItemInfo(1) first value type:", type(first))
+            out("  GetReplicateItemInfo(1) first value type:", type(first))
         end
     end
 end
@@ -729,12 +811,36 @@ function scan.priceReport(itemID)
 end
 
 -- luacheck: globals SLASH_FCSCAN1 SlashCmdList
+local function versionText()
+    local meta = C_AddOns and C_AddOns.GetAddOnMetadata
+    return tostring(meta and meta("ForeverCraft", "Version") or "?")
+end
+
+-- /fcscan diag is the report window and nothing else: a silent fall back to the API list would hide that it is missing
+local function openDiagnosis()
+    local ok, err = false, "AuctionDiag.lua is not loaded"
+    if addon.auctionDiag then ok, err = pcall(addon.auctionDiag.show) end
+    if ok then return end
+    say(text("diagUnavailable"))
+    say("ForeverCraft " .. versionText() .. " - " .. tostring(err))
+end
+
 SLASH_FCSCAN1 = "/fcscan"
 SlashCmdList.FCSCAN = function(message)
     local command, rest = (message or ""):match("^(%S*)%s*(.-)$")
     command = command:lower()
     if command == "diag" then
+        openDiagnosis()
+    elseif command == "api" then
+        say("ForeverCraft " .. versionText())
         scan.diagnose()
+    elseif command == "cut" then
+        local percent = tonumber(rest)
+        if percent and percent >= 0 and percent < 100 then ForeverCraftDB.auctionCutPercent = percent
+        elseif rest == "auto" then ForeverCraftDB.auctionCutPercent = nil end
+        local multiplier, status, origin = addon.AuctionCut()
+        say(("auction house cut: %.1f %% (%s, %s) - /fcscan cut <percent> | auto"):format((1 - multiplier) * 100,
+            status, origin))
     elseif command == "log" then
         logging = not logging
         say("event log", logging and "on - start a scan now" or "off")
@@ -745,6 +851,6 @@ SlashCmdList.FCSCAN = function(message)
     elseif command == "list" then
         scan.startList()
     else
-        say("/fcscan start | diag | log | list | price <itemID>")
+        say("/fcscan start | diag | api | log | list | price <itemID> | cut <percent|auto>")
     end
 end

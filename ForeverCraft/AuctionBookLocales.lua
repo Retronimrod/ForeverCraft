@@ -1,0 +1,155 @@
+local _, addon = ...
+
+-- 0.1.226: texts of "My auctions" (FinanceAuctions.lua), English and German; the other catalogs get the English text.
+local LOCALES = { "enUS", "deDE", "frFR", "esES", "ptBR", "ruRU", "koKR", "zhTW", "itIT", "zhCN" }
+-- luacheck: push max_line_length 300
+local texts = {
+    financeSection_myAuctions = { "My auctions", "Meine Auktionen" },
+
+    abm_active = { "Active auctions", "Aktive Auktionen" },
+    abm_quantity = { "Items listed", "Eingestellte Gegenstände" },
+    abm_capital = { "Capital tied up", "Gebundenes Kapital" },
+    abm_deposit = { "Deposits paid", "Hinterlegte Kautionen" },
+    abm_gross = { "Potential gross proceeds", "Potenzieller Bruttoerlös" },
+    abm_fee = { "Expected auction house cut", "Erwartete AH-Gebühren" },
+    abm_net = { "Expected net proceeds", "Erwarteter Nettoerlös" },
+    abm_payout = { "Expected payout incl. deposit", "Erwartete Auszahlung inkl. Kaution" },
+    abm_profit = { "Potential profit", "Potenzieller Gewinn" },
+    abm_roi = { "Return", "Rendite" },
+    abm_pending = { "Proceeds on their way", "Ausstehende Erlöse" },
+    abm_soon = { "Expiring soon", "Bald ablaufend" },
+    abs_cost = { "Cost basis: %d known, %d estimated, %d unknown", "Kostenbasis: %d bekannt, %d geschätzt, %d unbekannt" },
+    abs_profitCover = { "from %d of %d auctions (cost basis usable)", "aus %d von %d Auktionen (Kostenbasis verwertbar)" },
+    abs_depositCover = { "known for %d of %d auctions", "bekannt für %d von %d Auktionen" },
+    abs_estimate = { "estimate", "Schätzung" },
+    abs_net = { "after the cut, deposit not included", "nach Gebühr, ohne Kaution" },
+    abs_soon = { "2 hours or less left", "noch 2 Stunden oder weniger" },
+    abs_pending = { "unconfirmed, lower bound", "unbestätigt, Untergrenze" },
+    abs_unconfirmed = { "+ %d without a confirmed price meaning (not counted)", "+ %d ohne bestätigte Preisbedeutung (nicht gezählt)" },
+    abs_noBuyout = { "+ %d without instant buy (not valued)", "+ %d ohne Sofortkauf (nicht bewertet)" },
+    abs_expired = { "%d expired, confirmation pending", "%d abgelaufen, Bestätigung ausstehend" },
+
+    abc_name = { "Item", "Gegenstand" },
+    abc_quantity = { "Qty", "Menge" },
+    abc_unit = { "Unit price", "Stückpreis" },
+    abc_gross = { "Total value", "Gesamtwert" },
+    abc_capital = { "Capital", "Kapital" },
+    abc_profit = { "Profit", "Gewinn" },
+    abc_roi = { "Return", "Rendite" },
+    abc_left = { "Time left", "Restlaufzeit" },
+    abc_position = { "Market position", "Marktposition" },
+
+    abf_all = { "All auctions", "Alle Auktionen" },
+    abf_active = { "Active auctions", "Aktive Auktionen" },
+    abf_sold = { "Sold, proceeds pending", "Verkauft, Erlös ausstehend" },
+    abf_soon = { "Expiring soon", "Bald ablaufend" },
+    abf_undercut = { "Undercut", "Unterboten" },
+    abf_profit = { "Profitable", "Gewinnbringend" },
+    abf_loss = { "At a loss", "Verlustgeschäft" },
+    abf_noCost = { "Unknown cost basis", "Unbekannte Kostenbasis" },
+    abf_category = { "Category: %s", "Kategorie: %s" },
+    abf_categoryAll = { "all", "alle" },
+    abf_search = { "Search", "Suchen" },
+
+    abst_active = { "Active", "Aktiv" },
+    abst_sold = { "Sold, proceeds on their way", "Verkauft, Erlös unterwegs" },
+    abst_soldUnconfirmed = { "Sold, price unclear", "Verkauft, Preis unklar" },
+    abst_expired = { "Expired, confirmation pending", "Abgelaufen, Bestätigung ausstehend" },
+    abst_cancelled = { "Cancelled", "Abgebrochen" },
+    abst_noBuyout = { "No instant buy price (not valued)", "Ohne Sofortkaufpreis (nicht bewertet)" },
+    abst_unconfirmed = { "Price meaning unconfirmed (not valued)", "Preisbedeutung unbestätigt (nicht bewertet)" },
+    abst_unknown = { "Status unknown", "Status unbekannt" },
+
+    abt_upTo = { "up to %s", "bis %s" },
+    abt_expired = { "expired", "abgelaufen" },
+    abt_unknown = { "unknown", "unbekannt" },
+    abt_approx = { "Only a rough time band is known, not an exact time.", "Es ist nur ein grobes Zeitfenster bekannt, keine genaue Zeit." },
+    abt_class_green = { "more than 6 hours", "mehr als 6 Stunden" },
+    abt_class_yellow = { "1 to 6 hours", "1 bis 6 Stunden" },
+    abt_class_orange = { "15 to 60 minutes", "15 bis 60 Minuten" },
+    abt_class_red = { "15 minutes or less", "15 Minuten oder weniger" },
+    abt_class_grey = { "expired or unknown", "abgelaufen oder unbekannt" },
+
+    abp_cheapest = { "Cheapest seller", "Günstigster Anbieter" },
+    abp_tie = { "Same price as other sellers", "Preisgleich mit anderen Anbietern" },
+    abp_undercut = { "Undercut", "Unterboten" },
+    abp_noForeign = { "No foreign offers known", "Keine Fremdangebote bekannt" },
+    abp_stale = { "Market data outdated", "Marktdaten veraltet" },
+    abp_incomplete = { "Market data incomplete", "Marktdaten unvollständig" },
+    abp_unknown = { "Unknown", "Unbekannt" },
+    abp_partial = { "only the cheapest price of the full scan is known", "nur der günstigste Preis des Vollscans ist bekannt" },
+
+    abk_purchase = { "Actual purchase price", "Tatsächlicher Einkaufspreis" },
+    abk_crafted = { "Recorded crafting cost", "Erfasste Herstellungskosten" },
+    abk_calculated = { "Calculated crafting cost (estimate)", "Kalkulierte Herstellungskosten (Schätzung)" },
+    abk_replacement = { "Replacement cost at today's price (estimate)", "Wiederbeschaffungskosten zum heutigen Preis (Schätzung)" },
+    abk_mixed = { "Recorded pieces plus estimate for the rest", "Erfasste Stücke plus Schätzung für den Rest" },
+    abk_unknown = { "Unknown", "Unbekannt" },
+    abpk_potential = { "Potential profit", "Potenzieller Gewinn" },
+    abpk_estimated = { "Estimated potential profit", "Geschätzter potenzieller Gewinn" },
+    abpk_unknown = { "Not calculable", "Nicht berechenbar" },
+
+    abd_title = { "Selected auction", "Ausgewählte Auktion" },
+    abd_none = { "Select an auction to see its details.", "Wähle eine Auktion, um Details zu sehen." },
+    abd_status = { "Status", "Status" },
+    abd_left = { "Time left", "Restlaufzeit" },
+    abd_confirmed = { "Last confirmed", "Zuletzt bestätigt" },
+    abd_quantity = { "Quantity", "Menge" },
+    abd_deposit = { "Deposit", "Kaution" },
+    abd_costUnit = { "Cost per piece", "Kosten pro Stück" },
+    abd_costTotal = { "Total cost", "Gesamte Warenkosten" },
+    abd_costKnown = { "Of this: money really spent", "Davon tatsächlich gezahlt" },
+    abd_costEstimated = { "Of this: estimated part", "Davon geschätzter Anteil" },
+    abd_replacement = { "Replacement value today", "Wiederbeschaffungswert heute" },
+    abd_replacementDiff = { "Difference to the cost basis", "Differenz zur Kostenbasis" },
+    abd_costSource = { "Cost basis", "Herkunft der Kostenbasis" },
+    abd_unit = { "Listed unit price", "Eingestellter Stückpreis" },
+    abd_gross = { "Gross proceeds", "Bruttoverkaufserlös" },
+    abd_fee = { "Auction house cut", "Verkaufsgebühr" },
+    abd_net = { "Expected net proceeds", "Erwarteter Nettoerlös" },
+    abd_payout = { "Expected payout", "Erwartete Auszahlung" },
+    abd_profitUnit = { "Profit per piece", "Gewinn pro Stück" },
+    abd_profitTotal = { "Total profit", "Gesamtgewinn" },
+    abd_roi = { "Return", "Rendite" },
+    abd_minimum = { "Minimum unit price to cover the cost", "Mindeststückpreis zur Kostendeckung" },
+    abd_cheapest = { "Cheapest foreign price", "Günstigster Fremdpreis" },
+    abd_diff = { "Difference", "Abweichung" },
+    abd_foreign = { "Foreign quantity at that price", "Fremdmenge zu diesem Preis" },
+    abd_position = { "Market position", "Marktposition" },
+    abd_dataAge = { "Market data age", "Alter der Marktdaten" },
+    abd_unknown = { "unknown", "unbekannt" },
+    abd_feeEstimated = { "estimated", "geschätzt" },
+
+    abb_recipe = { "To recipe", "Zum Rezept" },
+    abb_search = { "Search in auction house", "Im Auktionshaus suchen" },
+    abb_refresh = { "Update market price", "Marktpreis aktualisieren" },
+    abb_plan = { "Plan crafting again", "Erneut zur Herstellung planen" },
+    abb_noRecipe = { "No recipe is known for this item.", "Für diesen Gegenstand ist kein Rezept bekannt." },
+    abb_needAH = { "Open the auction house first.", "Öffne zuerst das Auktionshaus." },
+    abb_noScan = { "The price scan is switched off or unavailable.", "Der Preisscan ist ausgeschaltet oder nicht verfügbar." },
+
+    abe_never = { "The auction house has not been read with this character yet. Open it once to see your auctions here.", "Das Auktionshaus wurde mit diesem Charakter noch nicht gelesen. Öffne es einmal, um deine Auktionen hier zu sehen." },
+    abe_none = { "No active auctions.", "Keine aktiven Auktionen vorhanden." },
+    abe_noMatch = { "No auctions match the current filters.", "Keine Treffer für die aktuellen Filter." },
+    abe_loading = { "Reading your auctions…", "Deine Auktionen werden geladen…" },
+    abe_failed = { "The list could not be updated; the last known data is shown.", "Die Liste konnte nicht aktualisiert werden; es werden die letzten bekannten Daten gezeigt." },
+    abe_failedEmpty = { "Your auctions could not be read.", "Deine Auktionen konnten nicht gelesen werden." },
+    abe_off = { "The finance module is switched off (Settings > Modules).", "Das Finanzmodul ist ausgeschaltet (Einstellungen > Module)." },
+
+    abx_status = { "Updated: %s (%s ago) · Data: %s", "Stand: %s (vor %s) · Daten: %s" },
+    abx_cutEstimated = { "The auction house cut is an estimate (set it with /fcscan cut).", "Die AH-Gebühr ist eine Schätzung (mit /fcscan cut einstellbar)." },
+    abx_pendingNote = { "Proceeds on their way are a lower bound: sales delivered in the meantime were subtracted.", "Ausstehende Erlöse sind eine Untergrenze: zwischenzeitlich zugestellte Verkäufe wurden abgezogen." },
+    abx_hint = { "Click a column to sort, click an auction for details. Nothing is bought, sold or cancelled here.", "Spalte anklicken zum Sortieren, Auktion anklicken für Details. Hier wird nichts gekauft, verkauft oder abgebrochen." },
+}
+-- luacheck: pop
+
+for key, values in pairs(texts) do
+    for _, locale in ipairs(LOCALES) do
+        local catalog = addon.strings[locale]
+        if not catalog then
+            catalog = setmetatable({}, { __index = addon.strings.enUS })
+            addon.strings[locale] = catalog
+        end
+        catalog[key] = locale == "deDE" and values[2] or values[1]
+    end
+end

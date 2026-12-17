@@ -815,10 +815,14 @@ function UI.scanOpenProfession()
         if profession.id == id then mine = true end
     end
     if not mine then return end
-    local recipes, states = {}, {}
+    local recipes, states, grayChanged = {}, {}, nil
     for _, recipeID in ipairs(trade.GetAllRecipeIDs() or {}) do
         local recipe = trade.GetRecipeInfo(recipeID)
         if recipe and type(recipe.learned) == "boolean" then states[recipeID] = recipe.learned end
+        -- the client's own grey value is what every skill decision follows (saved for the times the window is closed)
+        if recipe and addon.recipeBook and addon.recipeBook.recordGray then
+            grayChanged = addon.recipeBook.recordGray(recipeID, recipe.maxTrivialLevel, true) or grayChanged
+        end
         if recipe and recipe.learned and recipe.name then
             local category = ""
             if recipe.categoryID and trade.GetCategoryInfo then
@@ -846,6 +850,7 @@ function UI.scanOpenProfession()
                 output = output, recipeLink = recipeLink }
         end
     end
+    if grayChanged then addon.recipeBook.notifyChanged() end
     local data = store()
     data.recipeData = data.recipeData or {}
     -- An empty list right after opening is the client still loading; never overwrite with it.

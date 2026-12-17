@@ -618,6 +618,19 @@ function ledger.show(key)
         if pages[i].onDemand then frame.tabs[i]:SetShown(i == selected) end
     end
     frame:SetTitle(addon.HeaderTitle(text(pages[selected].label)))
+    -- without a size of the player's own, every page gets its own default size (the finance page is the largest)
+    local windows = addon.windows
+    if windows and not windows.savedSize("ledger") then
+        local def = windows.def("ledger")
+        local wanted = pages[selected].defaultSize or { 960, 580 }
+        if def and def.resize then
+            frame:SetSize(windows.fitSize(wanted[1], wanted[2], def.resize, windows.userScale("ledger"),
+                UIParent:GetWidth(), UIParent:GetHeight(), def.extraHeight))
+        else
+            frame:SetSize(wanted[1], wanted[2])
+        end
+        if frame:IsShown() then windows.apply("ledger") end
+    end
     frame:Show()
     observe(pages[selected].key)
 end

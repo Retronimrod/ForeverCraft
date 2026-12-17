@@ -111,7 +111,7 @@ check("TSM value used per piece", tsmCopper, 1800)
 check("TSM expression is the preset DBMarket", TSM_API.lastExpression, "DBMarket")
 check("TSM item string", TSM_API.lastItem, "i:7")
 check("TSM detail names the expression", tsmInfo.detail, "DBMarket")
-check("source line names TSM and the expression", prices.describe(tsmInfo), "TSM")
+check("a TSM market value is labelled as one", prices.describe(tsmInfo), "TSM, market value")
 ForeverCraftDB.tsmPrice = "DBMinBuyout"; prices.invalidate()
 addon.GetMarketEstimate(7, 1)
 check("chosen TSM price expression is passed on", TSM_API.lastExpression, "DBMinBuyout")
@@ -136,7 +136,27 @@ check("the sources not listed follow the chosen ones", select(2, addon.GetMarket
 fresh(); withAuctionator(500, 2)
 local info = select(3, addon.GetMarketEstimate(7, 1))
 check("Auctionator age (days) becomes seconds", info.age, 2 * 86400)
-check("source line with age", prices.describe(info), "Auctionator, 2 d old")
+check("source line with age", prices.describe(info), "Auctionator, 2 d old, outdated")
+
+-- age beats order: an own-scan price of 5 hours must not win against Auctionator's of 5 minutes
+local function ownScan(unit, secondsAgo)
+    local key = prices.marketKey()
+    ForeverCraftPrices = { markets = { [key] = { items = { [7] = unit }, seen = { [7] = time() - secondsAgo } } } }
+    prices.invalidate()
+end
+fresh({ priceOrder = { "ForeverCraft", "Auctionator" }, priceSeen = { [7] = time() - 300 } }); withAuctionator(500, 0)
+ownScan(900, 5 * 3600)
+local aged = select(3, addon.GetMarketEstimate(7, 1))
+check("5 min old price beats a 5 h old one of an earlier source", aged.source, "Auctionator")
+check("the passed-over source is named", aged.skipped, "ForeverCraft")
+ownScan(900, 600)
+check("a current first source stays first", select(2, addon.GetMarketEstimate(7, 1)), "ForeverCraft")
+ownScan(900, 5 * 3600); ForeverCraftDB.priceSeen = nil; prices.invalidate()
+check("a later price of unknown age does not push a 5 h old one aside", select(2, addon.GetMarketEstimate(7, 1)),
+    "ForeverCraft")
+-- a historical market value never counts as a purchasable offer
+fresh({ priceOrder = { "TSM", "Auctionator" } }); withTSM(900)
+check("a TSM market value is no offer", prices.lookup(7, "offer"), nil)
 
 -- own scan -------------------------------------------------------------------------------------------------------
 load("AuctionScan")

@@ -100,20 +100,23 @@ local function estimate(itemID, ownUnit)
     local info
     local recipeID, reagents, minimum, maximum = firstRecipe(itemID)
     if recipeID then
-        local total, complete, oldest = 0, true, 0
+        local total, complete, oldest, parts = 0, true, 0, {}
         for reagentID, quantity in pairs(reagents) do
             local price = priceOf(reagentID)
             if price then
                 total = total + price.unit * quantity
                 oldest = math.max(oldest, price.age or 0)
+                parts[#parts + 1] = { itemID = reagentID, quantity = quantity, unit = price.unit, age = price.age,
+                    source = price.source }
             else
                 complete = false
             end
         end
         local output = (minimum and maximum) and (minimum + maximum) / 2 or minimum or 1
         if complete and output > 0 then
+            table.sort(parts, function(a, b) return a.itemID < b.itemID end)
             info = { unit = math.floor(total / output + 0.5), kind = "calculated", recipeID = recipeID, age = oldest,
-                source = "recipe" }
+                source = "recipe", parts = parts, output = output }
         end
     end
     if not info then
@@ -149,7 +152,8 @@ local function costOf(row, lot)
         local estimated = (lot.est or 0) + guess.unit * rest
         local total = lot.total + estimated
         return { total = total, unit = total / quantity, kind = "mixed", estimate = true, recipeID = guess.recipeID,
-            detail = guess.kind, age = guess.age, known = lot.total, estimated = estimated, covered = covered,
+            trace = guess, detail = guess.kind, age = guess.age, known = lot.total, estimated = estimated,
+            covered = covered,
             quality = lot.quality, lotKind = lot.kind }
     end
     if lot then return { kind = "unknown", detail = "partial", known = lot.total, estimated = lot.est or 0,
@@ -157,6 +161,7 @@ local function costOf(row, lot)
     if guess then
         local total = guess.unit * quantity
         return { total = total, unit = guess.unit, kind = guess.kind, estimate = true, recipeID = guess.recipeID,
+            trace = guess,
             age = guess.age, detail = guess.source, known = 0, estimated = total, covered = 0 }
     end
     return { kind = "unknown" }
@@ -274,7 +279,8 @@ function assets.rows(key, market, at)
         local row = { record = record, id = record.id, itemID = record.itemID, quantity = record.quantity,
             state = kind, unit = record.unit, deposit = record.deposit, expiresAt = record.expiresAt,
             accuracy = record.accuracy or (record.leftEstimated and "band" or nil), seen = record.seen,
-            commodity = record.commodity }
+            commodity = record.commodity, uid = assets.entryID(record), semantics = record.semantics,
+            rawPrice = record.buyout }
         if record.expiresAt then
             row.left = record.expiresAt - at
             row.timeClass = kind == "expired" and "grey" or assets.timeClass(row.left)
@@ -289,8 +295,8 @@ function assets.rows(key, market, at)
     pcall(addon.costing.sync, ckey, market, state.list, at, state.at)
     for _, row in ipairs(rows) do
         if row.gross then
-            local lot = (row.state == "active" or row.state == "sold") and row.id
-                and addon.costing.reservation(ckey, market, row.id) or nil
+            local lot = (row.state == "active" or row.state == "sold") and row.uid
+                and addon.costing.reservation(ckey, market, row.uid) or nil
             row.cost = costOf(row, lot)
             row.replacement = assets.replacement(row)
             economics(row, cut)
@@ -319,8 +325,10 @@ function assets.book(keys, market, at)
         local entry = assets.store(key)
         if rows then
             t.read = t.read + 1
-            t.meta = t.meta or { at = meta.at, cut = meta.cut, market = meta.market }
-            t.meta.at = math.min(t.meta.at, meta.at)
+            t.meta = t.meta or { at = meta.at, newest = meta.at, cut = meta.cut, market = meta.market, reads = {} }
+            t.meta.at = math.min(t.meta.at, meta.at) -- the oldest read
+            t.meta.newest = math.max(t.meta.newest, meta.at)
+            t.meta.reads[#t.meta.reads + 1] = { char = key, at = meta.at }
             if meta.failedAt then t.failed = t.failed + 1 t.meta.failedWhy = meta.failedWhy end
             for _, row in ipairs(rows) do
                 row.char = key
@@ -409,6 +417,7 @@ assets.COLUMNS = { "name", "quantity", "unit", "gross", "capital", "profit", "ro
 local function sortValue(row, column)
     if column == "name" then return (assets.itemName(row.itemID) or ("item:" .. tostring(row.itemID))):lower() end
     if column == "quantity" then return row.quantity end
+    if column == "status" then return row.state end
     if column == "unit" then return row.unit end
     if column == "gross" then return row.gross end
     if column == "capital" then return row.cost and row.cost.total end

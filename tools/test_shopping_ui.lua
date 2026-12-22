@@ -2762,7 +2762,7 @@ do
         -- every Art path written in the code exists (no missing textures)
         local missingPath = {}
         for _, file in ipairs({ "UIKit", "Core", "Bank", "FinanceView", "OfferUI", "MiniGuide", "Fishing", "GuideHome",
-            "ProfessionGuide", "SideShopping", "GearScore", "Intro", "Navigation", "GearUI" }) do
+            "ProfessionGuide", "Deliveries", "SideShopping", "GearScore", "Intro", "Navigation", "GearUI" }) do
             local code = assert(io.open("ForeverCraft/" .. file .. ".lua")):read("*a")
             for name in code:gmatch("Art\\([%w_]+)") do
                 if not io.open("ForeverCraft/Art/" .. name .. ".tga", "rb") then missingPath[name] = true end

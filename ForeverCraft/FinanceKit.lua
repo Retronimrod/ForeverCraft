@@ -285,6 +285,18 @@ function K.card(parent, options)
     )
     card.fonts = options.hero and { "GameFontHighlightHuge", "GameFontHighlightLarge", "GameFontHighlight" }
         or { "GameFontHighlightLarge", "GameFontHighlight", "GameFontHighlightSmall" }
+    -- compact (0.1.229, "My auctions"): label on top, the value below it, a short hint right of the value
+    if options.compact then
+        card.label:ClearAllPoints()
+        card.label:SetPoint("TOPLEFT", 10, -6)
+        card.sub:SetWordWrap(false)
+        card.sub:SetMaxLines(1)
+        card.sub:ClearAllPoints()
+        card.sub:SetPoint("BOTTOMRIGHT", -8, 7)
+        card.sub:SetHeight(14)
+        card.sub:SetJustifyH("RIGHT")
+        card.fonts = { "GameFontHighlight", "GameFontHighlightSmall" }
+    end
     card:SetScript("OnEnter", function(self)
         if self.onClick then
             self.hover:Show()
@@ -328,7 +340,17 @@ function K.card(parent, options)
         card.sub:SetText(spec.sub or "")
         K.setColor(card.sub, spec.subColor or C.muted)
         card.value:ClearAllPoints()
-        card.value:SetPoint("TOPLEFT", card, "TOPLEFT", 12, card.hero and -27 or -23)
+        if options.compact then
+            width = (card.width or card:GetWidth()) - 18
+            card.label:SetWidth(math.max(20, width))
+            local hint = (spec.sub and spec.sub ~= "") and math.ceil(card.sub:GetStringWidth()) + 2 or 0
+            hint = math.min(hint, math.floor(width * 0.45))
+            card.sub:SetWidth(math.max(1, hint))
+            width = width - hint - (hint > 0 and 4 or 0)
+            card.value:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 10, 7)
+        else
+            card.value:SetPoint("TOPLEFT", card, "TOPLEFT", 12, card.hero and -27 or -23)
+        end
         if spec.copper ~= nil or spec.unknown then
             if spec.unknown or spec.copper == nil then
                 card.value:SetFontObject(card.fonts[2])

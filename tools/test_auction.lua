@@ -42,7 +42,7 @@ addon.ui.ICONS = addon.ui.ICONS or { miniGuide = "x", guides = "x" }
 addon.ui.brandPortrait = addon.ui.brandPortrait or function() end
 addon.ui.applyLogo = addon.ui.applyLogo or function() end
 addon.ui.motif = addon.ui.motif or function() return { Set = function() end, Layout = function() end, Hide = function() end } end
-for _, name in ipairs({ "GuideLocales", "Materials", "SideShopping" }) do load(name) end
+for _, name in ipairs({ "GuideLocales", "Materials", "Deliveries", "SideShopping" }) do load(name) end
 addon.GetLoadedItemName = function(id) return "Item " .. id end
 
 ForeverCraftShopping = { [1] = { items = { [CLOTH] = 823 }, perCraft = { [CLOTH] = 823 }, target = 1, done = 0,
@@ -59,7 +59,9 @@ check("needed", lacking(), 823)
 addon.PurchaseConfirmed(CLOTH, 200)
 addon.PurchaseResult(true)
 check("part purchase on the way lowers the need", lacking(), 623)
+addon.deliveries.onEvent("MAIL_SHOW") -- a delivery reaches the bags only through the mailbox
 bags[CLOTH] = 200
+addon.deliveries.sweep() addon.deliveries.onEvent("MAIL_CLOSED")
 check("arrival in the bags does not lower it a second time", lacking(), 623)
 check("nothing left on the way", addon.InTransit(CLOTH), 0)
 -- the bags can be ahead of the success event
@@ -72,6 +74,25 @@ addon.PurchaseResult(false)
 check("failed purchase changes nothing", lacking(), 523)
 addon.PurchaseResult(true)
 check("an unannounced success changes nothing", lacking(), 523)
+-- an order that never got a result is forgotten after 2 minutes: a late event books nothing, and it is not
+-- handed to a newer order of the same material either
+do
+    local realTime, shift = time, 0
+    time = function() return realTime() + shift end
+    addon.PurchaseConfirmed(CLOTH, 40)
+    shift = 300
+    addon.PurchaseResult(true)
+    check("a late success event of an expired order books nothing", lacking(), 523)
+    addon.PurchaseResult(true)
+    check("... and is not reused for a later event", lacking(), 523)
+    addon.PurchaseConfirmed(CLOTH, 30)
+    shift = 310
+    addon.PurchaseResult(true)
+    check("the newer order books its own amount once", lacking(), 493)
+    addon.PurchaseResult(true)
+    check("... a repeated success event books nothing again", lacking(), 493)
+    time = realTime
+end
 check("manual entries stay", ForeverCraftShopping[1] ~= nil, true)
 
 -- buy view ----------------------------------------------------------------------------------

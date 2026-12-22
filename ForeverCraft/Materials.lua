@@ -736,6 +736,8 @@ function addon.GetMaterialRows(plan)
         entry.bags = C_Item.GetItemCount(itemID, false) or 0
         entry.bank = math.max(0, (C_Item.GetItemCount(itemID, true) or 0) - entry.bags)
         entry.transit = addon.InTransit and addon.InTransit(itemID) or 0
+        local delivery = addon.deliveries and addon.deliveries.info(itemID)
+        entry.mail, entry.stale = delivery and delivery.mail or 0, delivery and delivery.stale or 0
         entry.missing = missing[itemID] or 0
         entry.produced = math.max(0, entry.total - entry.bags - entry.transit - entry.missing)
         table.sort(entry.professions)

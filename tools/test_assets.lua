@@ -358,7 +358,8 @@ reset()
 -- the sales that were shown one by one: 24, 2, 2, 3, 5, 9 and 50 pieces at 2712 each = one invoice for 95 pieces
 local soldList = {}
 for i, quantity in ipairs({ 24, 2, 2, 3, 5, 9, 50 }) do
-    soldList[#soldList + 1] = auction(i, 14048, quantity, 2712, { status = 1 })
+    -- a sold entry gives the total of the sold pieces, not the price of one
+    soldList[#soldList + 1] = auction(i, 14048, quantity, quantity * 2712, { status = 1 })
 end
 snapshotOf(soldList)
 a = assets.auctions("Me-Forever", prices.marketKey())
@@ -395,7 +396,7 @@ check("the sold auctions are not added on top", pending.notAdded, 7)
 check("risk recognised", pending.duplicateRisk, true)
 -- sold entries that are too old are not proceeds
 reset()
-snapshotOf({ auction(1, 7079, 4, 402, { status = 1 }) })
+snapshotOf({ auction(1, 7079, 4, 1608, { status = 1 }) })
 advance(3 * 3600)
 check("a sold entry older than the delivery time is unknown, not money", assets.auctions("Me-Forever",
     prices.marketKey()).sold, 0)

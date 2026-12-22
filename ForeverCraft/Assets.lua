@@ -5,11 +5,14 @@ local _, addon = ...
 --
 -- What is known (client data of WoW Forever 1.60.1, build 71427):
 --   GetOwnedAuctionInfo of a COMMODITY gives the price of ONE piece (buyoutAmount 402 for quantity 4 -> 1608).
---   The same price semantics of a non-commodity with a quantity above 1 is NOT confirmed: such an auction is kept
---   apart as "unconfirmed" and never added to a total. A quantity of 1 is unambiguous.
+--   A SOLD commodity entry gives the TOTAL of the sold pieces (0.1.229, client data: auction 678427542 was listed
+--   twice, "Sold" quantity 4 buyoutAmount 120332 and "Active" quantity 1 buyoutAmount 30083 = 120332 / 4). Its
+--   timeLeftSeconds is the time until the payout. Both entries carry the SAME auctionID.
+--   The price semantics of a non-commodity with a quantity above 1 is NOT confirmed: such an auction is kept apart as
+--   "unconfirmed" and never added to a total. A quantity of 1 is unambiguous.
 --   The sale invoice pays bid + deposit - consignment (cut: floor(bid * 5 / 100) in the tested market).
--- Not confirmed yet: the status "Sold" of own auctions and the invoice type "seller_temp_invoice". Both are supported
--- through the interfaces that exist and marked as unconfirmed.
+-- Not confirmed yet: the invoice type "seller_temp_invoice". It is supported through the interface that exists and
+-- marked as unconfirmed.
 --
 -- A sale is counted in exactly one place: active auction, OR sold (proceeds on their way), OR mail money. See
 -- assets.pending for the rules. Gold that was collected is part of the character's gold and is never added again.
@@ -61,6 +64,38 @@ end
 -- upper limit of the client's time left bands, used only when no exact time is delivered
 local BAND_SECONDS = { Short = 30 * 60, Medium = 2 * HOUR, Long = 12 * HOUR, VeryLong = 48 * HOUR }
 
+-- The ONE place that turns the price field of the client (record.buyout) into money. Every view, total and export
+-- reads record.unit and record.total; nothing else multiplies or divides an auction price.
+--   "unit"   active commodity: the field is the price of one piece
+--   "total"  sold commodity: the field is what the sold pieces brought together (unit is the average)
+--   "single" one piece: both readings are the same
+--   "unknown" / "noBuyout": no unit and no total
+local PRICE_RULE = 2
+function assets.price(record)
+    local raw, quantity = record.buyout, record.quantity
+    record.priceRule = PRICE_RULE
+    record.unit, record.total = nil, nil
+    if not raw then
+        record.semantics = "noBuyout"
+    elseif record.status == "active" and record.commodity == true and quantity then
+        record.unit, record.total, record.semantics = raw, raw * quantity, "unit"
+    elseif quantity == 1 then
+        record.unit, record.total, record.semantics = raw, raw, "single"
+    elseif record.status == "sold" and record.commodity == true and quantity and quantity > 0 then
+        record.unit, record.total, record.semantics = math.floor(raw / quantity + 0.5), raw, "total"
+    else
+        record.semantics = "unknown"
+    end
+    return record
+end
+
+-- A commodity auction sold in part is listed twice under one auctionID: the sold pieces and the rest. This is the key
+-- that keeps the two apart (cost reservation, list selection).
+function assets.entryID(record)
+    if record.status == "sold" and record.id then return record.id .. ":sold" end
+    return record.id
+end
+
 -- One entry of the owned list in the form that is stored. Nothing is guessed: what the client does not deliver
 -- stays nil.
 function assets.normalize(info, at)
@@ -87,15 +122,7 @@ function assets.normalize(info, at)
     local buyout = type(info.buyoutAmount) == "number" and info.buyoutAmount > 0 and info.buyoutAmount or nil
     record.buyout = buyout
     record.bid = type(info.bidAmount) == "number" and info.bidAmount or nil
-    if not buyout then
-        record.semantics = "noBuyout"
-    elseif record.commodity == true and record.quantity then
-        record.unit, record.total, record.semantics = buyout, buyout * record.quantity, "unit"
-    elseif record.quantity == 1 then
-        record.unit, record.total, record.semantics = buyout, buyout, "single"
-    else
-        record.semantics = "unknown"
-    end
+    assets.price(record)
     if type(info.timeLeftSeconds) == "number" and info.timeLeftSeconds >= 0 then
         record.left, record.expiresAt, record.accuracy = info.timeLeftSeconds, at + info.timeLeftSeconds, "exact"
     else
@@ -128,16 +155,23 @@ function assets.captureOwned(at)
     if not ok or type(count) ~= "number" or count < 0 then return failed(state, "count", at) end
     local list = {}
     local before = {}
-    for _, old in ipairs(state.list or {}) do if old.id then before[old.id] = old end end
+    for _, old in ipairs(state.list or {}) do if old.id then before[assets.entryID(old)] = old end end
     for index = 1, math.min(count, MAX_AUCTIONS) do
         local okInfo, info = call(AH.GetOwnedAuctionInfo, index)
         if not (okInfo and type(info) == "table") then return failed(state, "incomplete", at) end
-        local record = assets.normalize(info, at)
-        -- what was learned about an auction when it was posted stays with it
-        local old = record.id and before[record.id]
+        list[#list + 1] = assets.normalize(info, at)
+    end
+    local open = {}
+    for _, record in ipairs(list) do
+        if record.id and record.status ~= "sold" then open[record.id] = true end
+    end
+    -- what was learned about an auction when it was posted stays with it; the deposit is not repeated on the sold part
+    -- of an auction whose rest is still listed
+    for _, record in ipairs(list) do
+        local old = record.id and before[assets.entryID(record)]
+        if not old and record.status == "sold" and record.id and not open[record.id] then old = before[record.id] end
         if old then record.deposit, record.postedAt, record.firstSeen = old.deposit, old.postedAt, old.firstSeen end
         record.firstSeen = record.firstSeen or at
-        list[#list + 1] = record
     end
     if count > MAX_AUCTIONS then return failed(state, "too many", at) end
     assets.matchPostings(entry, list, at)
@@ -154,7 +188,7 @@ function assets.markCancelled(auctionID)
     local state = entry and entry.markets[marketKey()]
     if not (state and state.list) then return end
     for _, record in ipairs(state.list) do
-        if record.id == auctionID then record.status = "cancelled" end
+        if record.id == auctionID and record.status ~= "sold" then record.status = "cancelled" end
     end
     if addon.costing then pcall(addon.costing.onCancelled, nil, marketKey(), auctionID) end
     if addon.finance.onChange then addon.finance.onChange() end
@@ -277,6 +311,8 @@ end
 -- not confirmed by a new read, never booked as a sale), "noBuyout", "unconfirmed" (price meaning unclear), "active",
 -- "unknown".
 function assets.classify(record, at)
+    -- lists stored by an older version keep the raw field, so they are priced again by the current rule
+    if record.priceRule ~= PRICE_RULE and record.buyout ~= nil then assets.price(record) end
     local kind = record.status
     if kind == "cancelled" then return "cancelled" end
     if kind == "sold" then

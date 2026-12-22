@@ -371,16 +371,17 @@ check("a new market price cannot change it", (function()
     return cost
 end)(), 20000)
 
+-- the sold entry has its own reservation key ("1:sold"), apart from a rest that may still be listed
 -- sale: confirmed by the list, settled once by a later read that no longer lists it
 env.advance(10)
 setOwned({ env.auction(1, 8000, 15, 3000, { status = 1 }) })
-check("a sold auction keeps its reserved cost until it is gone", costing.reservation(KEY, market(), 1).covered, 15)
+check("a sold auction keeps its reserved cost until it is gone", costing.reservation(KEY, market(), "1:sold").covered, 15)
 env.advance(120)
 setOwned({})
-check("one read without it: still reserved (a later read confirms)", costing.reservation(KEY, market(), 1) ~= nil, true)
+check("one read without it: still reserved (a later read confirms)", costing.reservation(KEY, market(), "1:sold") ~= nil, true)
 env.advance(120)
 setOwned({})
-check("a later read without it: the reserved cost is used up, exactly once", costing.reservation(KEY, market(), 1), nil)
+check("a later read without it: the reserved cost is used up, exactly once", costing.reservation(KEY, market(), "1:sold"), nil)
 check("... settled once", costing.root(KEY).stats.settled, 1)
 check("... not presumed (the sold status was seen)", costing.root(KEY).stats.settledPresumed, nil)
 check("... the pool does not get it back", pool(8000).qty, 5)

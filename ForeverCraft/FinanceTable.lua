@@ -206,13 +206,16 @@ function K.table(parent, spec)
         row:SetHeight(t.rowH)
         row.stripe = row:CreateTexture(nil, "BACKGROUND")
         row.stripe:SetAllPoints()
+        row.tint = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+        row.tint:SetAllPoints()
+        row.tint:Hide()
         row.selected = row:CreateTexture(nil, "BACKGROUND", nil, 1)
         row.selected:SetAllPoints()
         row.selected:SetColorTexture(C.selected[1], C.selected[2], C.selected[3], C.selected[4])
         row.selected:Hide()
         ui.rowHighlight(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(L.icon, L.icon)
+        row.icon:SetSize(spec.iconSize or L.icon, spec.iconSize or L.icon)
         row.cells = {}
         for _, column in ipairs(t.cols) do
             row.cells[column.id] = ui.text(row, "GameFontHighlightSmall", column.justify or "LEFT")
@@ -254,12 +257,18 @@ function K.table(parent, spec)
                 row:SetSize(t.avail, rowH)
                 row.stripe:SetColorTexture(1, 1, 1, (first + index) % 2 == 0 and C.stripe[4] or 0)
                 row.selected:SetShown(spec.isSelected ~= nil and spec.isSelected(data) or false)
+                local tint = spec.tint and spec.tint(data)
+                if tint then
+                    row.tint:SetColorTexture(tint[1], tint[2], tint[3], tint[4])
+                end
+                row.tint:SetShown(tint ~= nil)
                 local iconColumn
                 for _, column in ipairs(t.cols) do
                     local cell, place = row.cells[column.id], t.place[column.id]
                     if place then
-                        local left = place.x + (column.icon and (L.icon + 6) or 0)
-                        local width = place.w - (column.icon and (L.icon + 6) or 0)
+                        local room = column.icon and ((spec.iconSize or L.icon) + 6) or 0
+                        local left = place.x + room
+                        local width = place.w - room
                         cell:ClearAllPoints()
                         cell:SetPoint("LEFT", row, "LEFT", left, 0)
                         cell:SetWidth(width)

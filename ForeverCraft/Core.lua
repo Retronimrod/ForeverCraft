@@ -2735,6 +2735,29 @@ local function buildSettings()
                     reset:SetText(rt("settingsBankReset"))
                 end)
             end
+            if group.bankActions and addon.deliveries then
+                local clean = ui.button(panel, { kind = "secondary" })
+                local forget = ui.button(panel, { kind = "secondary" })
+                clean:SetScript("OnClick", function()
+                    local materials, pieces = addon.deliveries.cleanStale()
+                    print("ForeverCraft: " .. rt("dlCleanDone"):format(materials, pieces))
+                end)
+                forget:SetScript("OnClick", function()
+                    local materials, pieces = addon.deliveries.reset()
+                    print("ForeverCraft: " .. (materials > 0 and rt("dlResetDone"):format(materials, pieces)
+                        or rt("dlResetNothing")))
+                end)
+                local row = actions("deliveries", { clean, forget })
+                add(row, 0, function()
+                    row:SetLabel(rt("row_deliveries"))
+                    clean:SetText(rt("dlButtonClean"))
+                    forget:SetText(rt("dlButtonReset"))
+                    if clean.SetTooltip then
+                        clean:SetTooltip(rt("dlButtonClean"), rt("dlTipClean"))
+                        forget:SetTooltip(rt("dlButtonReset"), rt("dlTipReset"))
+                    end
+                end)
+            end
             if group.craftDiagnostics then
                 local export = ui.button(panel, { kind = "secondary" })
                 export:SetScript("OnClick", showCraftLog)

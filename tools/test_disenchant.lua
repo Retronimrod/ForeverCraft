@@ -523,5 +523,15 @@ for locale, strings in pairs(addon.strings) do
 end
 check("texts complete", table.concat(wrong, ", "), "")
 
+-- a client without C_Item.GetItemGUID, or one that raises an error for a location, must not break the list
+do
+    local kept = C_Item.GetItemGUID
+    C_Item.GetItemGUID = nil
+    check("no GetItemGUID: nothing is identified, no error", select(2, pcall(M.guidAt, {})) == nil and pcall(M.bagItems), true)
+    C_Item.GetItemGUID = function() error("bad location") end
+    check("an error for a location is swallowed", pcall(M.bagItems), true)
+    C_Item.GetItemGUID = kept
+end
+
 if fails > 0 then print(fails .. " FAILED"); os.exit(1) end
 print("\nALL OK")

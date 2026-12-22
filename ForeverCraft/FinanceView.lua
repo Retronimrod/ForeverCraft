@@ -29,7 +29,7 @@ local SECTIONS = {
         icon = "Interface\\Icons\\INV_Box_02",
         controls = { "character", "period", "method", "source", "refresh" },
     },
-    { id = "myAuctions", icon = ui.ICONS.auctionHouse, controls = { "character", "refresh" } },
+    { id = "myAuctions", icon = ui.ICONS.auctionHouse, controls = { "character", "refresh" }, noSubtitle = true },
     { id = "income", icon = "Interface\\Icons\\INV_Misc_Bag_08", controls = { "character", "period", "refresh" } },
     { id = "expense", icon = "Interface\\Icons\\INV_Misc_Coin_05", controls = { "character", "period", "refresh" } },
     { id = "transactions", icon = "Interface\\Icons\\INV_Scroll_03", controls = { "character", "period", "refresh" } },
@@ -39,7 +39,7 @@ local SECTIONS = {
 local RELEVANT = {
     overview = { source = 1, ahAge = 1, inventory = 1, unvalued = 1, bank = 1, auctions = 1, reconcile = 1, module = 1 },
     wealth = { source = 1, ahAge = 1, inventory = 1, unvalued = 1, bank = 1, auctions = 1, module = 1 },
-    myAuctions = { source = 1, ahAge = 1, auctions = 1, cost = 1, module = 1 },
+    myAuctions = { source = 1, ahAge = 1, marketAge = 1, mailAge = 1, auctions = 1, cost = 1, module = 1 },
     income = { reconcile = 1, tracking = 1, module = 1 },
     expense = { reconcile = 1, tracking = 1, module = 1 },
     transactions = { reconcile = 1, tracking = 1, module = 1 },
@@ -440,31 +440,70 @@ function ledger.buildFinance(page)
         )
         local entry = model.book(scope)
         local book, totals = entry.book, entry.totals
+        -- own auctions, market prices and the mailbox each have their own time: never mixed into one age
+        local function ago(at)
+            local age = math.max(0, time() - at)
+            return addon.assets.formatLeft(age, age >= 600) or "?", age
+        end
+        local function levelOf(age)
+            return age <= 3600 and "ok" or age <= 86400 and "info" or "warn"
+        end
         if book and book.meta then
-            local age = time() - book.meta.at
-            local level = age <= 3600 and "ok" or age <= 86400 and "info" or "warn"
+            local label, age = ago(book.meta.newest or book.meta.at)
+            local lines, older = {}, 0
+            for _, read in ipairs(book.meta.reads or {}) do
+                if (book.meta.newest or read.at) - read.at > 3600 then
+                    older = older + 1
+                end
+                lines[#lines + 1] = text("finStatusOwnChar"):format(model.characterName(read.char), (ago(read.at)))
+            end
+            lines[#lines + 1] = text("abx_status"):format(
+                date("%d.%m. %H:%M", book.meta.newest or book.meta.at),
+                label,
+                text("assetsQuality_" .. (book.unconfirmed + book.failed + book.unread > 0 and "partial" or "ok"))
+            )
             add(
                 "ahAge",
-                level,
-                text("finStatusAhAge"):format(addon.assets.formatLeft(age, true) or "?"),
+                levelOf(age),
+                text("finStatusAhAge"):format(label) .. (older > 0 and text("finStatusOlder"):format(older) or ""),
                 text("finAhData"),
-                {
-                    text("abx_status"):format(
-                        date("%d.%m. %H:%M", book.meta.at),
-                        addon.assets.formatLeft(age, true) or "?",
-                        text(
-                            "assetsQuality_"
-                                .. (
-                                    book.unconfirmed + book.costUnknown + book.failed + book.unread > 0
-                                        and "partial"
-                                    or "ok"
-                                )
-                        )
-                    ),
-                }
+                lines
             )
         else
             add("ahAge", "unknown", text("finStatusNoAh"), text("finAhData"), { text("abe_never") }, "myAuctions")
+        end
+        local scan = addon.prices and addon.prices.db and addon.prices.db().fullScan
+        local levelsAt, mailAt
+        for _, key in ipairs(keys) do
+            local stored = addon.assets.store(key)
+            local mail = stored and stored.mail
+            if mail and mail.at and (not mailAt or mail.at > mailAt) then
+                mailAt = mail.at
+            end
+            local market = stored and book and book.meta and stored.markets[book.meta.market]
+            for _, levels in pairs(market and market.levels or {}) do
+                if not levelsAt or levels.at > levelsAt then
+                    levelsAt = levels.at
+                end
+            end
+        end
+        local marketLines = { text("finStatusMarketHint") }
+        if levelsAt then
+            marketLines[#marketLines + 1] = text("finStatusLevels"):format((ago(levelsAt)))
+        end
+        if scan and scan.startedAt then
+            local label, age = ago(scan.startedAt)
+            add("marketAge", levelOf(age), text("finStatusMarket"):format(label), text("finMarketData"), marketLines)
+        else
+            add("marketAge", "unknown", text("finStatusNoMarket"), text("finMarketData"), marketLines)
+        end
+        if mailAt then
+            local label, age = ago(mailAt)
+            add("mailAge", age <= 86400 and "ok" or "info", text("finStatusMail"):format(label), text("finMailData"), {
+                date("%d.%m. %H:%M", mailAt),
+            })
+        else
+            add("mailAge", "unknown", text("finStatusNoMail"), text("finMailData"), {})
         end
         local newest = model.dataTime(keys)
         if newest then
@@ -555,6 +594,10 @@ function ledger.buildFinance(page)
             add("tracking", "error", text("finStatusTrackingOff"), text("finTracking"), { text("finTrackingHint") })
         end
         table.sort(items, function(a, b)
+            -- on "My auctions" the age of the own list always comes first: it must not slide into the "+n" chip
+            if section == "myAuctions" and (a.id == "ahAge") ~= (b.id == "ahAge") then
+                return a.id == "ahAge"
+            end
             if SEVERITY[a.level] ~= SEVERITY[b.level] then
                 return SEVERITY[a.level] < SEVERITY[b.level]
             end
@@ -628,6 +671,9 @@ function ledger.buildFinance(page)
         local who = state.selected == ALL and text("finAllCharacters"):format(#model.allKeys())
             or model.characterName(state.selected)
         local def = shown.section
+        if def and def.noSubtitle then -- the character selection says it once
+            return { "" }
+        end
         local uses = {}
         for _, id in ipairs(def and def.controls or {}) do
             uses[id] = true

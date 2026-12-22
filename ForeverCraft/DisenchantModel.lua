@@ -36,6 +36,14 @@ local function readable(value)
     return value
 end
 
+-- The identity of an item, or nil: the client may not offer the function, refuse the location or return a secret value.
+local function guidOf(location)
+    if not (C_Item and C_Item.GetItemGUID) then return nil end
+    local ok, guid = pcall(C_Item.GetItemGUID, location)
+    if not ok then return nil end
+    return readable(guid)
+end
+
 -- Bags ----------------------------------------------------------------------------------
 
 -- One weapon or armour piece in a bag slot with its identity, or nil. Eligibility is decided separately.
@@ -46,7 +54,7 @@ function M.read(bag, slot)
     local _, _, _, _, icon, class, subclass = C_Item.GetItemInfoInstant(data.itemID)
     if class ~= WEAPON and class ~= ARMOR then return end
     if class == WEAPON and subclass == FISHING_POLE then return end
-    local guid = readable(C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(bag, slot)))
+    local guid = guidOf(ItemLocation:CreateFromBagAndSlot(bag, slot))
     if not guid then return end
     local name, _, _, itemLevel, required = C_Item.GetItemInfo(data.hyperlink)
     -- the level the item really has (upgrades, scaling), as the disenchant tables count it
@@ -63,7 +71,7 @@ function M.read(bag, slot)
 end
 
 -- The GUID of the item at a location, or nil (empty slot, secret value).
-function M.guidAt(location) return readable(C_Item.GetItemGUID(location)) end
+function M.guidAt(location) return guidOf(location) end
 
 function M.bagItems()
     local list = {}
@@ -82,7 +90,7 @@ local function equippedGUIDs()
     for slot = 1, 19 do
         local location = ItemLocation:CreateFromEquipmentSlot(slot)
         if not C_Item.DoesItemExist or C_Item.DoesItemExist(location) then
-            local guid = readable(C_Item.GetItemGUID(location))
+            local guid = guidOf(location)
             if guid then found[guid] = true end
         end
     end

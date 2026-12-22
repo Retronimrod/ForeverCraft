@@ -68,8 +68,8 @@ local texts = {
     assetsTipUnknown = { "Not read yet. Open the auction house or the mailbox once with this character.",
         "Noch nicht gelesen. Öffne mit diesem Charakter einmal das Auktionshaus beziehungsweise den Briefkasten." },
     assetsTipTotalUnknown = { "%d part(s) are unknown and not included.", "%d Teil(e) sind unbekannt und nicht enthalten." },
-    assetsTipPendingUnconfirmed = { "Unconfirmed on this client: shown as an estimate and counted conservatively.",
-        "Auf diesem Client unbestätigt: als Schätzung dargestellt und vorsichtig gezählt." },
+    assetsTipPendingUnconfirmed = { "Sold auctions report their total; the cut is calculated. Treat the amount as an estimate until the invoice arrives.",
+        "Verkaufte Auktionen melden ihren Gesamtbetrag; die Gebühr ist berechnet. Bis zur Rechnung als Schätzung verstehen." },
     assetsTipNetCalc = { "Calculation: gross %s - cut %s = %s", "Berechnung: brutto %s - Gebühr %s = %s" },
 
     assetsNoteFormula = { "Active auctions are estimated assets. Sold items are counted separately and a sale is never counted in two places.",

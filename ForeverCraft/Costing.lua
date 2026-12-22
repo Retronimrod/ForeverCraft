@@ -286,6 +286,17 @@ local function give(c, key, r)
     bump(c, "released")
 end
 
+-- the oldest `count` pieces of one reservation go over to another
+local function moveParts(from, to, count)
+    while count > 0 and #from.parts > 0 do
+        local part = from.parts[1]
+        local piece = split(part, math.min(count, part.qty))
+        to.parts[#to.parts + 1] = piece
+        count = count - piece.qty
+        if part.qty <= 0 then table.remove(from.parts, 1) end
+    end
+end
+
 -- Called after every read of the own list (and before the rows are priced).
 function costing.sync(key, market, list, at, readAt)
     local c = root(key)
@@ -298,11 +309,35 @@ function costing.sync(key, market, list, at, readAt)
     -- the oldest auction number gets the oldest lots
     local ordered = {}
     for _, record in ipairs(list or {}) do ordered[#ordered + 1] = record end
-    table.sort(ordered, function(a, b) return (a.id or 0) < (b.id or 0) end)
+    -- an auction sold in part has two entries with one number: the sold one is handled first
+    table.sort(ordered, function(a, b)
+        if (a.id or 0) ~= (b.id or 0) then return (a.id or 0) < (b.id or 0) end
+        return a.status == "sold" and b.status ~= "sold"
+    end)
+    local open = {} -- pieces of an auction number that are still listed
     for _, record in ipairs(ordered) do
-        local id = record.id
+        if record.id and record.status ~= "sold" then open[record.id] = record.quantity end
+    end
+    for _, record in ipairs(ordered) do
+        local id = assets.entryID(record)
         if id and record.itemID and record.quantity then
             local kind = assets.classify(record, at)
+            if (kind == "sold" or kind == "soldUnconfirmed") and id ~= record.id then
+                -- the sold pieces take their lots out of the reservation of the listing they came from
+                local base, have = res[record.id], res[id] and res[id].qty or 0
+                if base and record.quantity > have then
+                    local move = math.min(record.quantity - have, base.qty - (open[record.id] or 0))
+                    if move > 0 then
+                        local sold = res[id] or { itemID = base.itemID, qty = 0, parts = {}, taken = 0, at = at,
+                            via = base.via }
+                        moveParts(base, sold, move)
+                        sold.qty = record.quantity
+                        base.qty = base.qty - move
+                        res[id] = sold
+                        if base.qty <= 0 then res[record.id] = nil end
+                    end
+                end
+            end
             if kind == "active" or kind == "sold" or kind == "soldUnconfirmed" or kind == "noBuyout"
                 or kind == "unconfirmed" then
                 seen[id] = true

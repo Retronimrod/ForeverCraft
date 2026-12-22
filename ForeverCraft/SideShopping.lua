@@ -24,7 +24,6 @@ function addon.CreateMaterialBranch(parent, anchor, point)
 end
 
 local ROW, PANEL_WIDTH, PANEL_HEIGHT, MIN_WIDTH, MIN_HEIGHT = 38, 420, 440, 340, 240
-local TRANSIT_DAYS = 30
 
 local function text(key)
     local L = addon.GetText()
@@ -41,44 +40,31 @@ local function say(message)
     if message then print("ForeverCraft: " .. message) end
 end
 
--- Confirmed auction purchases that have not reached the bags yet (they may come by mail).
-local function transit()
-    ForeverCraftPurchases = type(ForeverCraftPurchases) == "table" and ForeverCraftPurchases or {}
-    return ForeverCraftPurchases
+-- Confirmed auction purchases that have not reached the bags yet: Deliveries.lua (addon.InTransit, addon.deliveries).
+-- Right click on a material of the list: show the delivery status, or forget the expected delivery of this one material
+-- (only that note; items, bookings and costs stay).
+function addon.DeliveryStatus(itemID)
+    local info = addon.deliveries.info(itemID)
+    local name = itemName(itemID) or ("item:" .. itemID)
+    if info.mail + info.expected + info.stale == 0 then return text("dlNone"):format(name) end
+    return text("dlStatus"):format(name, info.mail, info.expected, info.stale)
 end
 
--- pieces being moved out of the bank right now (BankTake.lua)
-local fromBank = {}
-
--- -> pieces still on the way. Everything the bags gained since counts as arrived, so a
--- purchase and the bag update that follows it never lower the need twice.
-function addon.InTransit(itemID)
-    local entry = ForeverCraftPurchases and ForeverCraftPurchases[itemID]
-    if not entry then return 0 end
-    local owned = C_Item.GetItemCount(itemID, false) or 0
-    if owned > entry.last then
-        local gained = owned - entry.last
-        local banked = math.min(gained, fromBank[itemID] or 0)
-        if banked > 0 then fromBank[itemID] = fromBank[itemID] - banked end
-        entry.count = entry.count - (gained - banked)
+function addon.DeliveryMenu(owner, itemID)
+    if not (addon.deliveries and itemID) then return end
+    local menus = rawget(_G, "MenuUtil")
+    local function show() print("ForeverCraft: " .. addon.DeliveryStatus(itemID)) end
+    local function reset()
+        local materials, pieces = addon.deliveries.reset(itemID)
+        local message = materials > 0 and text("dlResetDone"):format(materials, pieces) or text("dlResetNothing")
+        print("ForeverCraft: " .. message)
     end
-    entry.last = owned
-    if entry.count <= 0 or time() - entry.at > TRANSIT_DAYS * 86400 then
-        ForeverCraftPurchases[itemID] = nil
-        return 0
-    end
-    return entry.count
-end
-
--- A withdrawal from the bank fills the bags without any purchase arriving.
-function addon.ExpectFromBank(itemID, amount)
-    addon.InTransit(itemID)
-    fromBank[itemID] = amount
-end
-
-function addon.ArrivedFromBank(itemID)
-    addon.InTransit(itemID)
-    fromBank[itemID] = nil
+    if not (menus and menus.CreateContextMenu) then return show() end
+    menus.CreateContextMenu(owner, function(_, root)
+        if root.CreateTitle then root:CreateTitle(text("dlMenuTitle")) end
+        root:CreateButton(text("dlMenuShow"), show)
+        root:CreateButton(text("dlMenuReset"), reset)
+    end)
 end
 
 local ordered
@@ -88,19 +74,15 @@ local wanted
 -- The player confirmed a purchase in Blizzard's dialog (only observed, never started here).
 function addon.PurchaseConfirmed(itemID, quantity)
     wanted = nil
-    ordered = { itemID = itemID, quantity = quantity, owned = C_Item.GetItemCount(itemID, false) or 0 }
+    ordered = { itemID = itemID, quantity = quantity, owned = C_Item.GetItemCount(itemID, false) or 0, at = time() }
 end
 
 function addon.PurchaseResult(succeeded)
     local bought = ordered
     ordered = nil
-    if not bought then return end
+    if not bought or time() - (bought.at or 0) > 120 then return end -- an order without a result is forgotten
     if not succeeded then say(text("ahPurchaseFailed")); return end
-    addon.InTransit(bought.itemID)
-    local entry = transit()[bought.itemID]
-    if entry then entry.count = entry.count + bought.quantity
-    else transit()[bought.itemID] = { count = bought.quantity, last = bought.owned, at = time() } end
-    addon.InTransit(bought.itemID)
+    if addon.deliveries then addon.deliveries.purchase(bought.itemID, bought.quantity, bought.owned) end
     say(nil)
     if addon.RefreshPlanViews then addon.RefreshPlanViews() end
 end
@@ -460,6 +442,12 @@ local function makeRow()
     row.buy:SetSize(90, 24)
     row.buy:SetPoint("RIGHT", -4, 0)
     row.buy:SetScript("OnClick", function() buyFromList(row) end)
+    if row.HookScript then
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row:HookScript("OnClick", function(self, button)
+            if button == "RightButton" and self.itemID then addon.DeliveryMenu(self, self.itemID) end
+        end)
+    end
     row:SetScript("OnEnter", itemTooltip)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return row
@@ -481,8 +469,10 @@ local function stockLine(itemID)
         if (bank or 0) > 0 then parts[#parts + 1] = text("ahBank"):format(bank) end
         if (others or 0) > 0 then parts[#parts + 1] = text("ahOthers"):format(others) end
     end
-    local coming = addon.InTransit(itemID)
-    if coming > 0 then parts[#parts + 1] = text("ahTransit"):format(coming) end
+    local delivery = addon.deliveries and addon.deliveries.info(itemID) or { mail = 0, expected = 0, stale = 0 }
+    if delivery.mail > 0 then parts[#parts + 1] = text("dlMail"):format(delivery.mail) end
+    if delivery.expected > 0 then parts[#parts + 1] = text("ahTransit"):format(delivery.expected) end
+    if delivery.stale > 0 then parts[#parts + 1] = text("dlStaleShort"):format(delivery.stale) end
     return table.concat(parts, "  ·  ")
 end
 

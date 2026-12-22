@@ -4,9 +4,10 @@ local _, addon = ...
 -- addon.assets.book() (AuctionBook.lua), the same data as the wealth statement. Nothing is bought, sold or cancelled
 -- here, and opening the page never searches the auction house.
 --
--- The page shows the key figures, a filter bar and one full-width, sortable list. The list is a virtual table (only the
--- rows that fit exist as frames); the times left run on the shared module timer (assets.onTick) and only repaint the
--- visible rows while the page is shown. The details of one auction open in their own window (FinanceAuctionDetail.lua).
+-- The page is fixed: compact key figures (can be folded away), one filter row and the list, which takes the rest of
+-- the page; only the list rows scroll. The list is a virtual table (only the rows that fit exist as frames); the times
+-- left run on the shared module timer (assets.onTick) and only repaint the visible rows while the page is shown. The
+-- details of one auction open in their own window (FinanceAuctionDetail.lua).
 
 local assets = addon.assets
 local K, ui = addon.fin, addon.ui
@@ -35,8 +36,8 @@ end
 addon.assets.coin = coin
 
 local POSITIONS = { "all", "cheapest", "tie", "undercut", "noForeign", "stale", "incomplete", "unknown" }
-local STATUS = { "all", "active", "sold" }
 local RESULTS = { "all", "profit", "loss" }
+local STATUS = { "all", "active", "sold" }
 local POSITION_COLORS = {
     cheapest = C.green,
     tie = C.yellow,
@@ -47,13 +48,22 @@ local POSITION_COLORS = {
     unknown = C.grey,
 }
 local TIME_COLORS = { green = C.green, yellow = C.yellow, orange = C.orange, red = C.red, grey = C.grey }
+local SOLD_TINT = { 0.2, 0.75, 0.25, 0.09 }
+local CHECK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t "
+local KPI_HEIGHT, ICON = 44, 22
+local MIN_ROWS = 5 -- fewer visible rows than this and the figures give way
 
+local function sold(row)
+    return row.state == "sold" or row.state == "soldUnconfirmed"
+end
+
+-- the item link without its square brackets; colour and tooltip stay
 local function itemLabel(itemID)
     local get = C_Item and C_Item.GetItemInfo
     if get and itemID then
         local name, link = get(itemID)
         if link then
-            return link
+            return (link:gsub("|h%[(.-)%]|h", "|h%1|h"))
         end
         if name then
             return name
@@ -63,19 +73,27 @@ local function itemLabel(itemID)
 end
 
 local function rowKey(row)
-    return tostring(row.char) .. ":" .. tostring(row.id)
+    return tostring(row.char) .. ":" .. tostring(row.uid or row.id)
 end
 
--- one rule for the colour of the time left: over 6 h green, over 1 h yellow, over 15 min orange, up to 15 min red,
--- expired or unknown grey; `elapsed` is the time since the list was read (the shared timer only repaints)
+-- The time of one row and its colour. Active: how long it still runs (over 6 h green, over 1 h yellow, over 15 min
+-- orange, up to 15 min red). Sold: how long until the payout, only from an exact time of the client; never a guess.
+-- `elapsed` is the time since the list was read (the shared timer only repaints).
 local function timeOf(row, elapsed)
     if row.state == "expired" then
         return text("abt_expired"), TIME_COLORS.grey
     end
-    if row.left == nil or row.state ~= "active" then
-        if row.state == "sold" or row.state == "soldUnconfirmed" then
-            return text("abst_sold"):match("^[^,]+"), TIME_COLORS.grey
+    if sold(row) then
+        if row.left == nil or row.accuracy ~= "exact" then
+            return text("abt_unknown"), TIME_COLORS.grey
         end
+        local left = row.left - (elapsed or 0)
+        if left <= 0 then
+            return text("abt_payoutDue"), C.green
+        end
+        return text("abt_payout"):format(assets.formatLeft(left, true)), C.green
+    end
+    if row.left == nil or row.state ~= "active" then
         return text("abt_unknown"), TIME_COLORS.grey
     end
     local left = math.max(0, row.left - (elapsed or 0))
@@ -88,22 +106,38 @@ end
 
 assets.timeOf = timeOf
 
+local function statusOf(row)
+    if row.state == "sold" then
+        return CHECK .. text("asv_sold"), C.green
+    end
+    local color = row.state == "active" and C.text
+        or row.state == "soldUnconfirmed" and C.orange
+        or row.state == "unconfirmed" and C.orange
+        or C.grey
+    return text("asv_" .. row.state), color
+end
+
+local function preference(key)
+    return addon.profile and addon.profile.section and addon.profile.section("finance") or key
+end
+
 function addon.CreateAuctionsPane(parent, env)
     local state = env.state
     state.filter, state.sort, state.descending = state.filter or "all", state.sort or "left", state.descending or false
     state.text = state.text or ""
     state.position, state.result = state.position or "all", state.result or "all"
     D = D or addon.auctionDetail
+    local own = {}
 
     local view = { rows = {}, list = {} }
-    local host = K.scrollPage(parent)
-    view.pane = host.frame
-    local content = host.content
-    local sections = { K.section(content), K.section(content) }
+    local content = CreateFrame("Frame", nil, parent)
+    content:SetAllPoints(parent)
+    view.pane = content
     local cards = {}
-    for index = 1, 9 do
-        cards[index] = K.card(content, {})
+    for index = 1, 6 do
+        cards[index] = K.card(content, { compact = true })
     end
+    view.cards = cards
 
     -- filters
     local function refresh()
@@ -111,69 +145,120 @@ function addon.CreateAuctionsPane(parent, env)
             env.refresh()
         end
     end
-    local search = K.search(content, 190, function(value)
-        state.text = value:lower()
+    local function change(key, value)
+        state[key] = value
+        if view.grid then
+            view.grid.ScrollTop()
+        end
         refresh()
+    end
+    local search = K.search(content, 170, function(value)
+        change("text", value:lower())
     end)
-    local statusMenu = K.dropdown(content, 150, function()
+    local function categoryName(category)
+        local get = C_Item and C_Item.GetItemClassInfo or rawget(_G, "GetItemClassInfo")
+        return get and get(category) or tostring(category)
+    end
+    local statusMenu = K.dropdown(content, 130, function()
         local list = {}
         for _, value in ipairs(STATUS) do
-            list[#list + 1] = { value, text("abf_" .. value) }
+            list[#list + 1] = { value, text("asf_" .. value) }
         end
         return list
     end, function(value)
         return state.filter == value
     end, function(value)
-        state.filter = value
-        refresh()
+        change("filter", value)
+    end, function()
+        return state.filter == "all" and text("aff_status") or text("asf_" .. state.filter)
     end)
-    local categoryMenu = K.dropdown(content, 170, function()
-        local list = { { 0, text("abf_categoryAll") } }
-        local get = C_Item and C_Item.GetItemClassInfo or rawget(_G, "GetItemClassInfo")
+    local categoryMenu = K.dropdown(content, 140, function()
+        local list = { { 0, text("asf_all") } }
         for _, category in ipairs(view.categories or {}) do
-            list[#list + 1] = { category, get and get(category) or tostring(category) }
+            list[#list + 1] = { category, categoryName(category) }
         end
         return list
     end, function(value)
         return (state.category or 0) == value
     end, function(value)
-        state.category = value ~= 0 and value or nil
-        refresh()
+        change("category", value ~= 0 and value or nil)
+    end, function()
+        return state.category and categoryName(state.category) or text("aff_category")
     end)
-    local positionMenu = K.dropdown(content, 170, function()
-        local list = {}
-        for _, value in ipairs(POSITIONS) do
-            list[#list + 1] = { value, value == "all" and text("finPositionAll") or text("abp_" .. value) }
+
+    -- everything else sits in one menu; its button says how many of its filters are on
+    local function menuFilters()
+        local active = {}
+        if state.soon then
+            active[#active + 1] = text("abf_soon")
         end
-        return list
-    end, function(value)
-        return state.position == value
-    end, function(value)
-        state.position = value
-        refresh()
-    end)
-    local resultMenu = K.dropdown(content, 150, function()
-        local list = {}
+        if state.noCost then
+            active[#active + 1] = text("abf_noCost")
+        end
+        if state.position ~= "all" then
+            active[#active + 1] = text("abp_" .. state.position)
+        end
+        if state.result ~= "all" then
+            active[#active + 1] = text("abf_" .. state.result)
+        end
+        return active
+    end
+    local filterMenu = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
+    filterMenu:SetWidth(120)
+    filterMenu:SetupMenu(function(_, root)
+        if not root.CreateCheckbox then
+            return
+        end
+        root:CreateCheckbox(text("abf_soon"), function()
+            return state.soon == true
+        end, function()
+            change("soon", not state.soon)
+        end)
+        root:CreateCheckbox(text("abf_noCost"), function()
+            return state.noCost == true
+        end, function()
+            change("noCost", not state.noCost)
+        end)
+        root:CreateCheckbox(text("abf_undercut"), function()
+            return state.position == "undercut"
+        end, function()
+            change("position", state.position == "undercut" and "all" or "undercut")
+        end)
+        if root.CreateDivider then
+            root:CreateDivider()
+        end
+        if root.CreateTitle then
+            root:CreateTitle(text("aff_result"))
+        end
         for _, value in ipairs(RESULTS) do
-            list[#list + 1] = { value, value == "all" and text("finResultAll") or text("abf_" .. value) }
+            root:CreateRadio(value == "all" and text("asf_all") or text("abf_" .. value), function()
+                return state.result == value
+            end, function()
+                change("result", value)
+            end, value)
         end
-        return list
-    end, function(value)
-        return state.result == value
-    end, function(value)
-        state.result = value
-        refresh()
+        if root.CreateDivider then
+            root:CreateDivider()
+        end
+        if root.CreateTitle then
+            root:CreateTitle(text("aff_position"))
+        end
+        for _, value in ipairs(POSITIONS) do
+            root:CreateRadio(value == "all" and text("asf_all") or text("abp_" .. value), function()
+                return state.position == value
+            end, function()
+                change("position", value)
+            end, value)
+        end
     end)
-    local soonButton = ui.button(content, { kind = "secondary" })
-    soonButton:SetScript("OnClick", function()
-        state.soon = not state.soon
-        refresh()
-    end)
-    local costButton = ui.button(content, { kind = "secondary" })
-    costButton:SetScript("OnClick", function()
-        state.noCost = not state.noCost
-        refresh()
-    end)
+    function filterMenu.Sync()
+        filterMenu:GenerateMenu()
+        local count = #menuFilters()
+        if filterMenu.OverrideText then
+            filterMenu:OverrideText(count > 0 and text("aff_count"):format(count) or text("aff_button"))
+        end
+    end
+
     local resetButton = ui.button(content, { kind = "secondary" })
     local function reset()
         state.filter, state.text, state.position, state.result = "all", "", "all", "all"
@@ -185,6 +270,14 @@ function addon.CreateAuctionsPane(parent, env)
         refresh()
     end)
     view.Reset = reset
+    local figuresButton = ui.button(content, { kind = "secondary" })
+    figuresButton:SetScript("OnClick", function()
+        local profile = preference(own)
+        profile.auctionFiguresHidden = not profile.auctionFiguresHidden
+        refresh()
+    end)
+    view.controls = { search = search, status = statusMenu, category = categoryMenu, filter = filterMenu,
+        reset = resetButton, figures = figuresButton }
 
     -- the list
     local function lookup(key)
@@ -216,13 +309,20 @@ function addon.CreateAuctionsPane(parent, env)
         end
         view.grid.Paint()
     end
+    local function elapsed()
+        return time() - (view.readAt or time())
+    end
     local grid
     grid = K.table(content, {
         rowHeight = L.row,
+        iconSize = ICON,
         sortKey = state.sort,
         descending = state.descending,
         isSelected = function(row)
             return state.selected == rowKey(row)
+        end,
+        tint = function(row)
+            return sold(row) and SOLD_TINT or nil
         end,
         onSelect = open,
         onSort = function(key, desc)
@@ -236,12 +336,15 @@ function addon.CreateAuctionsPane(parent, env)
             end
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine(text("abst_" .. row.state), 1, 0.82, 0)
-            if row.expiresAt and row.state == "active" then
-                local when = timeOf(row, time() - (view.readAt or time()))
-                GameTooltip:AddLine(text("abc_left") .. ": " .. when, 1, 1, 1)
+            if row.expiresAt and (row.state == "active" or sold(row)) then
+                local when = timeOf(row, elapsed())
+                GameTooltip:AddLine(text(sold(row) and "abc_payout" or "abc_left") .. ": " .. when, 1, 1, 1)
                 if row.accuracy == "band" then
                     GameTooltip:AddLine(text("abt_approx"), 0.7, 0.7, 0.7, true)
                 end
+            end
+            if row.semantics == "unknown" and row.rawPrice then
+                GameTooltip:AddLine(text("abd_rawNote"):format(K.coins(row.rawPrice)), 1, 0.6, 0.2, true)
             end
             if row.position then
                 GameTooltip:AddLine(text("abc_position") .. ": " .. text("abp_" .. row.position), 1, 1, 1)
@@ -250,13 +353,14 @@ function addon.CreateAuctionsPane(parent, env)
             GameTooltip:Show()
         end,
         emptyIcon = ui.ICONS and ui.ICONS.auctionHouse or nil,
+        -- item, quantity, net and time never give way; the others go by their priority number (highest first)
         columns = {
             {
                 id = "name",
                 title = text("abc_name"),
                 justify = "LEFT",
-                min = 160,
-                flex = 3,
+                min = 170,
+                flex = 4,
                 icon = true,
                 defaultDescending = false,
                 text = function(r)
@@ -267,8 +371,7 @@ function addon.CreateAuctionsPane(parent, env)
                 id = "quantity",
                 title = text("abc_quantity"),
                 justify = "RIGHT",
-                min = 44,
-                priority = 6,
+                min = 46,
                 text = function(r)
                     return r.quantity and tostring(r.quantity) or "?"
                 end,
@@ -277,9 +380,9 @@ function addon.CreateAuctionsPane(parent, env)
                 id = "unit",
                 title = text("abc_unit"),
                 justify = "RIGHT",
-                min = 100,
+                min = 80,
                 flex = 1,
-                priority = 4,
+                priority = 3,
                 money = function(r)
                     return r.unit
                 end,
@@ -291,9 +394,9 @@ function addon.CreateAuctionsPane(parent, env)
                 id = "capital",
                 title = text("abc_capital"),
                 justify = "RIGHT",
-                min = 104,
+                min = 86,
                 flex = 1,
-                priority = 3,
+                priority = 7,
                 money = function(r)
                     return r.cost and r.cost.total, r.cost and r.cost.estimate
                 end,
@@ -305,9 +408,9 @@ function addon.CreateAuctionsPane(parent, env)
                 id = "gross",
                 title = text("abc_gross"),
                 justify = "RIGHT",
-                min = 100,
+                min = 96,
                 flex = 1,
-                priority = 5,
+                priority = 8,
                 money = function(r)
                     return r.gross
                 end,
@@ -319,9 +422,8 @@ function addon.CreateAuctionsPane(parent, env)
                 id = "net",
                 title = text("abc_net"),
                 justify = "RIGHT",
-                min = 100,
+                min = 94,
                 flex = 1,
-                priority = 2,
                 money = function(r)
                     return r.net, r.feeStatus == "estimated"
                 end,
@@ -333,9 +435,9 @@ function addon.CreateAuctionsPane(parent, env)
                 id = "profit",
                 title = text("abc_profit"),
                 justify = "RIGHT",
-                min = 108,
+                min = 86,
                 flex = 1,
-                priority = 1,
+                priority = 2,
                 signed = true,
                 money = function(r)
                     return r.profit, r.profitKind == "estimated"
@@ -349,28 +451,43 @@ function addon.CreateAuctionsPane(parent, env)
                 title = text("finColPosition"),
                 fullTitle = text("abc_position"),
                 justify = "LEFT",
-                min = 92,
+                min = 84,
                 flex = 0.6,
-                priority = 7,
+                priority = 9,
                 defaultDescending = false,
                 text = function(r)
-                    return text("abp_" .. (r.position or "unknown"))
+                    return r.position and text("abp_" .. r.position) or "–"
                 end,
                 color = function(r)
                     return POSITION_COLORS[r.position or "unknown"] or C.grey
                 end,
             },
             {
-                id = "left",
-                title = text("abc_left"),
-                justify = "RIGHT",
-                min = 84,
+                id = "status",
+                title = text("abc_status"),
+                justify = "LEFT",
+                min = 76,
+                priority = 1,
                 defaultDescending = false,
                 text = function(r)
-                    return (timeOf(r, time() - (view.readAt or time())))
+                    return (statusOf(r))
                 end,
                 color = function(r)
-                    return select(2, timeOf(r, time() - (view.readAt or time())))
+                    return select(2, statusOf(r))
+                end,
+            },
+            {
+                id = "left",
+                title = text("abc_time"),
+                fullTitle = text("abc_timeFull"),
+                justify = "RIGHT",
+                min = 112,
+                defaultDescending = false,
+                text = function(r)
+                    return (timeOf(r, elapsed()))
+                end,
+                color = function(r)
+                    return select(2, timeOf(r, elapsed()))
                 end,
             },
         },
@@ -380,109 +497,132 @@ function addon.CreateAuctionsPane(parent, env)
     end
     view.grid = grid
     local footnote = ui.text(content, "GameFontDisableSmall", "LEFT", C.muted)
-    footnote:SetWordWrap(true)
+    footnote:SetWordWrap(false)
+    footnote.truncates = true
+    view.footnote = footnote
 
     -- the figures -------------------------------------------------------------------------------------------------
+    local function coins(value)
+        return value and K.coins(value) or text("abd_unknown")
+    end
     local function specs(book, totals)
         local b = book or totals
         local known = book ~= nil
+        local estimatedCut = known and book.meta and book.meta.cut == "estimated"
+        local valued = known and (b.capitalKnown + b.capitalEstimated) or 0
+        local coverage = known and b.active > 0 and text("akh_valued"):format(valued, b.active) or ""
+        local basis = known and text("abs_cost"):format(b.capitalKnown, b.capitalEstimated, b.costUnknown) or nil
+        local quality = known
+                and text("akt_quality"):format(text(
+                    "assetsQuality_"
+                        .. ((b.unconfirmed + b.costUnknown + b.noBuyout + b.failed + b.unread > 0) and "partial" or "ok")
+                ))
+            or nil
         local list = {}
-        local activeNote
+        local activeHint, activeNote = "", nil
         if known then
+            activeHint = text("akh_items"):format(b.quantity)
             activeNote = b.expired > 0 and text("abs_expired"):format(b.expired)
                 or b.unconfirmed > 0 and text("abs_unconfirmed"):format(b.unconfirmed)
                 or b.noBuyout > 0 and text("abs_noBuyout"):format(b.noBuyout)
                 or nil
         end
         list[1] = {
-            label = text("abm_active"),
+            label = text("akp_active"),
             text = known and tostring(b.active) or nil,
             unknown = not known,
-            sub = known and (activeNote or text("finItemsListed"):format(b.quantity)) or text("finNotRead"),
+            sub = activeHint,
             subColor = activeNote and C.orange or C.muted,
             onClick = function()
-                state.filter = "active"
-                refresh()
+                change("filter", "active")
             end,
-            tip = { text("assetsTip_auctionCount") },
+            tip = { text("assetsTip_auctionCount"), activeNote },
         }
-        local costKnown = known and (b.capitalKnown + b.capitalEstimated) > 0
         list[2] = {
-            label = text("abm_capital"),
-            copper = costKnown and b.capital or nil,
-            unknown = not costKnown,
+            label = text("akp_capital"),
+            copper = valued > 0 and b.capital or nil,
+            unknown = valued == 0,
             estimated = known and b.capitalEstimated > 0,
             color = C.gold,
-            sub = known and text("abs_cost"):format(b.capitalKnown, b.capitalEstimated, b.costUnknown)
-                or text("finNotRead"),
-            tip = { text("finCapitalExplain") },
+            sub = coverage,
+            tip = { text("finCapitalExplain"), basis, text("akt_basis"), quality },
         }
         list[3] = {
-            label = text("abm_gross"),
-            copper = known and b.gross or nil,
-            unknown = not known,
-            sub = known and text("finGrossNote") or text("finNotRead"),
-            tip = { text("finGrossExplain") },
-        }
-        local estimatedCut = known and book.meta and book.meta.cut == "estimated"
-        list[4] = {
-            label = text("finFeeShort"),
-            copper = known and b.fee or nil,
-            unknown = not known,
-            estimated = estimatedCut,
-            sub = estimatedCut and text("abx_cutEstimated"):match("^[^(]+") or "",
-            tip = { text("finFeeExplain") },
-        }
-        list[5] = {
-            label = text("abm_net"),
+            label = text("akp_net"),
             copper = known and b.net or nil,
             unknown = not known,
             color = C.gold,
             estimated = estimatedCut,
-            sub = known and text("abs_net") or text("finNotRead"),
-            tip = { text("assetsTip_auctionNet"), text("finNetNotTotalTwice") },
+            sub = "",
+            tip = known and {
+                text("assetsTip_auctionNet"),
+                { text("abm_gross"), coins(b.gross) },
+                { text("abm_fee"), coins(b.fee) },
+                { text("abm_deposit"), b.depositKnown > 0 and coins(b.deposit) or text("abd_unknown") },
+                text("abs_depositCover"):format(b.depositKnown, b.active),
+                estimatedCut and text("abx_cutEstimated") or text("finNetNotTotalTwice"),
+            } or { text("finNotRead") },
+        }
+        local pending = known and b.pending or nil
+        local unclear = pending and pending.notAdded or 0
+        local reliable = pending ~= nil and (pending.count > 0 or unclear == 0)
+        local hint = ""
+        if pending then
+            if unclear > 0 then
+                hint = text("akh_unconfirmed"):format(unclear)
+            elseif pending.count > 0 then
+                hint = text("akh_sales"):format(pending.count)
+            end
+        end
+        list[4] = {
+            label = text("akp_pending"),
+            copper = reliable and pending.value or nil,
+            unknown = not reliable,
+            color = reliable and pending.value > 0 and C.green or nil,
+            sub = hint,
+            subColor = unclear > 0 and C.orange or C.muted,
+            onClick = function()
+                change("filter", "sold")
+            end,
+            tip = { text("akt_pending"), pending and pending.ambiguous and text("abx_pendingNote") or nil,
+                unclear > 0 and text("akt_unclear"):format(unclear) or nil },
         }
         local hasProfit = known and b.profitRows > 0
-        list[6] = {
-            label = text("abm_profit"),
+        list[5] = {
+            label = text("akp_profit"),
             copper = hasProfit and b.profit or nil,
             unknown = not hasProfit,
             signed = true,
             estimated = hasProfit and b.profitEstimated,
             color = hasProfit and K.signColor(b.profit) or nil,
-            sub = known
-                    and (text("abs_profitCover"):format(b.profitRows, b.active) .. (b.roi and ("  ·  " .. ("%.1f %%"):format(
-                        b.roi
-                    )) or "") .. (b.profitEstimated and ("  ·  " .. text("abs_estimate")) or ""))
-                or text("finNotRead"),
-            tip = { text("finProfitExplain") },
+            sub = known and b.active > 0 and text("akh_valued"):format(b.profitRows, b.active) or "",
+            tip = { text("finProfitExplain"), basis,
+                hasProfit and b.roi and { text("abm_roi"), ("%.1f %%"):format(b.roi) } or nil,
+                text("akt_basis"), quality },
         }
-        local pending = b.pending
-        list[7] = {
-            label = text("abm_pending"),
-            copper = pending and pending.value or nil,
-            unknown = pending == nil,
-            sub = pending and (pending.ambiguous or pending.count > 0) and text("abs_pending") or "",
-            tip = { text("assetsTipPendingUnconfirmed") },
-        }
-        list[8] = {
-            label = text("abm_soon"),
+        list[6] = {
+            label = text("akp_soon"),
             text = known and tostring(b.soon) or nil,
             unknown = not known,
             color = known and b.soon > 0 and C.gold or nil,
-            sub = known and text("abs_soon") or text("finNotRead"),
+            sub = text("akh_soon"),
             onClick = function()
-                state.soon = true
-                refresh()
+                change("soon", true)
             end,
+            tip = { text("abs_soon") },
         }
-        list[9] = {
-            label = text("abm_deposit"),
-            copper = known and b.depositKnown > 0 and b.deposit or nil,
-            unknown = not (known and b.depositKnown > 0),
-            sub = known and text("abs_depositCover"):format(b.depositKnown, b.active) or text("finNotRead"),
-            tip = { text("finDepositNote") },
-        }
+        -- a tooltip line that does not apply is left out, not left as a gap
+        for _, spec in ipairs(list) do
+            if spec.tip then
+                local lines = {}
+                for i = 1, 8 do
+                    if spec.tip[i] ~= nil then
+                        lines[#lines + 1] = spec.tip[i]
+                    end
+                end
+                spec.tip = lines
+            end
+        end
         return list
     end
 
@@ -543,6 +683,10 @@ function addon.CreateAuctionsPane(parent, env)
         end
     end
 
+    local function filtersActive()
+        return state.filter ~= "all" or state.category ~= nil or (state.text or "") ~= "" or #menuFilters() > 0
+    end
+
     -- width/height: the size of the page area
     function view.update(keys, width, height)
         local book, totals
@@ -551,82 +695,82 @@ function addon.CreateAuctionsPane(parent, env)
         else
             book, totals = assets.book(keys, nil, time())
         end
-        local b = book or totals
-        local W = host.Layout(width, height)
         if book ~= view.book then
             view.readAt = time()
         end
         view.book = book
-        local y = 0
-        y = y
-            + sections[1].Place(
-                0,
-                y,
-                W,
-                text("finHeadingAuctions"),
-                book
-                        and text("abx_status"):format(
-                            date("%d.%m. %H:%M", b.meta.at),
-                            assets.formatLeft(math.max(0, time() - b.meta.at), time() - b.meta.at > 3600) or "?",
-                            text(
-                                "assetsQuality_"
-                                    .. (
-                                        (b.unconfirmed > 0 or b.costUnknown > 0 or b.failed > 0 or b.unread > 0)
-                                            and "partial"
-                                        or "ok"
-                                    )
-                            )
-                        )
-                    or nil
-            )
-            + 8
-        local h = K.layoutCards(cards, content, 0, y, W)
-        for index, spec in ipairs(specs(book, totals)) do
-            cards[index].Set(spec)
-        end
-        y = y + h + 14
-        y = y + sections[2].Place(0, y, W, text("finHeadingList")) + 8
-
-        -- categories present in the list
+        local W = width
+        local rows = book and book.rows or {}
         view.categories = {}
         local seen = {}
-        for _, row in ipairs(book and book.rows or {}) do
+        for _, row in ipairs(rows) do
             if row.category and not seen[row.category] then
                 seen[row.category] = true
                 view.categories[#view.categories + 1] = row.category
             end
         end
         table.sort(view.categories)
+
+        -- figures: six in one row when there is room, else three by two; folded away by choice or when the list would
+        -- not show enough rows
+        local hidden = preference(own).auctionFiguresHidden == true
+        local per = W >= 1150 and 6 or W >= 480 and 3 or 2
+        local lines = math.ceil(#cards / per)
+        local figuresHeight = lines * KPI_HEIGHT + (lines - 1) * L.gapSmall
+        local needed = figuresHeight + 6 + L.control + 6 + L.head + 1 + MIN_ROWS * L.row + 20
+        local showFigures = not hidden and height >= needed
+        local y = 0
+        local specList = specs(book, totals)
+        local cardWidth = math.floor((W - (per - 1) * L.gap) / per)
+        for index, card in ipairs(cards) do
+            if showFigures then
+                local column, line = (index - 1) % per, math.floor((index - 1) / per)
+                card:ClearAllPoints()
+                card:SetPoint("TOPLEFT", content, "TOPLEFT", column * (cardWidth + L.gap),
+                    -line * (KPI_HEIGHT + L.gapSmall))
+                card.width = cardWidth
+                card:SetSize(cardWidth, KPI_HEIGHT)
+                card:Show()
+                card.Set(specList[index])
+            else
+                card.spec = specList[index]
+                card:Hide()
+            end
+        end
+        view.figures = showFigures and figuresHeight or 0
+        if showFigures then
+            y = figuresHeight + 6
+        end
+
         statusMenu.Sync()
         categoryMenu.Sync()
-        positionMenu.Sync()
-        resultMenu.Sync()
-        soonButton:SetText(text("finFilterSoon"))
-        soonButton:SetSelected(state.soon)
-        costButton:SetText(text("finFilterNoCost"))
-        costButton:SetSelected(state.noCost)
-        resetButton:SetText(text("finResetFilters"))
+        filterMenu.Sync()
+        resetButton:SetText(text("aff_reset"))
+        figuresButton:SetText(text(showFigures and "aff_kpiHide" or "aff_kpiShow"))
+        figuresButton:SetEnabled(hidden or showFigures) -- too low for both: the list wins, there is nothing to choose
         local controls = {
-            { search, 190 },
-            { statusMenu, 150 },
-            { categoryMenu, 170 },
-            { positionMenu, 170 },
-            { resultMenu, 150 },
-            { soonButton, 170 },
-            { costButton, 210 },
-            { resetButton, 110 },
+            { search, 170 },
+            { statusMenu, 130 },
+            { categoryMenu, 140 },
+            { filterMenu, 120 },
         }
-        local rowTop = K.flowControls(content, controls, 0, y, W) - L.control
-        y = rowTop + L.control + 10
+        local active = filtersActive()
+        if active then
+            controls[#controls + 1] = { resetButton, 100 }
+        end
+        resetButton:SetShown(active)
+        controls[#controls + 1] = { figuresButton, 110 }
+        y = K.flowControls(content, controls, 0, y, W) + 6
 
-        local rows = book and book.rows or {}
         view.list = filtered(rows)
-        local tableHeight = math.max(L.head + 1 + 8 * L.row, height - y - 44)
+        local footer = 18
+        local tableHeight = math.max(L.head + 1 + 2 * L.row, height - y - footer)
         grid.frame:ClearAllPoints()
         grid.frame:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
         grid.SetSort(state.sort, state.descending)
         grid.Layout(W, tableHeight)
         grid.SetData(view.list)
+        view.tableTop, view.tableHeight = y, tableHeight
         -- empty states: the reason, not just "nothing"
         local reason
         if not addon.modules.enabled("finance") then
@@ -654,33 +798,43 @@ function addon.CreateAuctionsPane(parent, env)
             grid.empty.Set(nil)
         end
         grid.frame:Show()
-        y = y + tableHeight + 6
+        y = y + tableHeight + 3
 
-        -- note under the list
+        -- one line under the list: what is shown, which filters are on, what is wrong
         local parts = {}
         if book then
-            if b.failed > 0 then
-                parts[#parts + 1] = text("abe_failed")
+            parts[#parts + 1] = text("aff_shown"):format(#view.list, #rows)
+            local on = menuFilters()
+            if state.filter ~= "all" then
+                table.insert(on, 1, text("asf_" .. state.filter))
             end
-            if b.pending and b.pending.ambiguous then
-                parts[#parts + 1] = text("abx_pendingNote")
+            if state.category then
+                on[#on + 1] = categoryName(state.category)
+            end
+            if (state.text or "") ~= "" then
+                on[#on + 1] = "\"" .. state.text .. "\""
+            end
+            if #on > 0 then
+                parts[#parts + 1] = "|cffffd100" .. text("aff_active"):format(table.concat(on, ", ")) .. "|r"
+            end
+            if book.failed > 0 then
+                parts[#parts + 1] = text("abe_failed")
             end
         end
         parts[#parts + 1] = text("abx_hint")
         footnote:ClearAllPoints()
         footnote:SetPoint("TOPLEFT", content, "TOPLEFT", 2, -y)
         footnote:SetWidth(W - 4)
-        footnote:SetText(table.concat(parts, "  "))
-        y = y + math.max(14, math.ceil(footnote:GetStringHeight() or 14)) + 8
-        host.SetUsed(y)
+        footnote:SetHeight(14)
+        footnote:SetText(table.concat(parts, "  ·  "))
         if D == nil then
             D = addon.auctionDetail
         end
         if D then
             D.Refresh()
         end
-        view.height = y
-        return y
+        view.height = y + 14
+        return view.height
     end
 
     -- the shared timer: only the visible rows and the open detail window repaint, only while shown

@@ -410,7 +410,7 @@ check("deposit unknown counted", book().depositUnknown, 1)
 -- pending: the delivered one does not hide the one on its way -----------------------------------------------------------------------------------------------------------------------------
 reset()
 money = 5000
-owned = { auction(1, 7079, 5, 1000, { status = 1 }), auction(2, 7079, 10, 1000, { status = 1 }) }
+owned = { auction(1, 7079, 5, 5000, { status = 1 }), auction(2, 7079, 10, 10000, { status = 1 }) }
 openAuctionHouse()
 fire("OWNED_AUCTIONS_UPDATED")
 assets.setOpen(false)
@@ -441,7 +441,7 @@ fire("MAIL_INBOX_UPDATE")
 check("A taken: B still pending, A not again", assets.overview({ "Me-Forever" }, "best").byId.pending.value, netB - 40)
 check("... its money is no mailbox money", assets.overview({ "Me-Forever" }, "best").byId.mailSold.value, 0)
 -- a fresh read of the list replaces all of it
-owned = { auction(2, 7079, 10, 1000, { status = 1 }) }
+owned = { auction(2, 7079, 10, 10000, { status = 1 }) }
 assets.setOpen(true)
 fire("OWNED_AUCTIONS_UPDATED")
 check("a newer list: B pending in full", assets.overview({ "Me-Forever" }, "best").byId.pending.value, netB)

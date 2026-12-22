@@ -74,7 +74,7 @@ addon.strings.deDE = {}
 addon.GetText = function() return addon.strings.deDE end
 local refreshed = 0
 addon.RefreshPlanViews = function() refreshed = refreshed + 1 end
-for _, name in ipairs({ "GuideLocales", "Materials", "SideShopping", "BankTake" }) do
+for _, name in ipairs({ "GuideLocales", "Materials", "Deliveries", "SideShopping", "BankTake" }) do
     assert(loadfile("ForeverCraft/" .. name .. ".lua"))("ForeverCraft", addon)
 end
 addon.GetLoadedItemName = function(id) return "Item " .. id end

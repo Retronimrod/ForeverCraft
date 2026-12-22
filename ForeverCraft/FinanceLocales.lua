@@ -36,7 +36,17 @@ local texts = {
     finResetFilters = { "Reset filters", "Filter zurücksetzen" },
     finStatusModuleOff = { "Finance module off", "Finanzmodul aus" },
     finStatusModuleOffHint = { "Switch it on in Settings > Modules. Saved data is kept.", "Schalte es unter Einstellungen > Module ein. Gespeicherte Daten bleiben erhalten." },
-    finStatusAhAge = { "AH data: %s old", "AH-Daten: %s alt" },
+    finStatusAhAge = { "Own auctions: %s ago", "Eigene Auktionen: vor %s" },
+    finStatusOlder = { " (%d older)", " (%d älter)" },
+    finStatusOwnChar = { "%s: %s ago", "%s: vor %s" },
+    finStatusMarket = { "Market prices: %s ago", "Marktpreise: vor %s" },
+    finStatusNoMarket = { "No full scan yet", "Noch kein Vollscan" },
+    finMarketData = { "Market prices", "Marktpreise" },
+    finStatusMarketHint = { "Time of your last full scan. Old market prices limit the market position and estimated costs, not your own auction list.", "Zeitpunkt deines letzten Vollscans. Alte Marktpreise begrenzen Marktposition und geschätzte Kosten, nicht deine eigene Auktionsliste." },
+    finStatusLevels = { "Newest price levels of an item: %s ago", "Neueste Preisstufen eines Gegenstands: vor %s" },
+    finStatusMail = { "Mailbox: %s ago", "Postfach: vor %s" },
+    finStatusNoMail = { "Mailbox never read", "Postfach nie gelesen" },
+    finMailData = { "Mailbox", "Postfach" },
     finStatusNoAh = { "AH never read", "AH noch nie gelesen" },
     finStatusNoInventory = { "No bag data yet", "Noch keine Taschendaten" },
     finStatusBank = { "Bank unknown for %d character(s)", "Bank unbekannt bei %d Charakter(en)" },
@@ -214,7 +224,7 @@ local texts = {
 
     -- own auctions
     -- ------------------------------------------------------------------------------------------------------------------
-    abc_net = { "Net", "Netto" },
+    abc_net = { "Net total", "Netto gesamt" },
     finGrossNote = { "before the cut", "vor der Gebühr" },
     finGrossExplain = { "What the auctions bring at the listed buyout prices, before the auction house cut.", "Was die Auktionen zu den Sofortkaufpreisen einbringen, vor der Auktionshausgebühr." },
     finFeeExplain = { "The cut the auction house keeps when an auction sells.", "Die Gebühr, die das Auktionshaus bei einem Verkauf einbehält." },

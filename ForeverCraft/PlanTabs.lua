@@ -376,7 +376,10 @@ local function materialTooltip(self)
     local function add(value, r, g, b) GameTooltip:AddLine(value, r or 1, g or 1, b or 1, true) end
     add(text("tabHave"):format(data.bags, data.total))
     if data.bank > 0 then add(text("mgInBank"):format(data.bank), 1, 0.82, 0.3) end
-    if data.transit > 0 then add(text("tabTransit"):format(data.transit), 0.7, 0.85, 1) end
+    if (data.mail or 0) > 0 then add(text("dlMail"):format(data.mail), 0.7, 0.85, 1) end
+    local expected = data.transit - (data.mail or 0)
+    if expected > 0 then add(text("tabTransit"):format(expected), 0.7, 0.85, 1) end
+    if (data.stale or 0) > 0 then add(text("dlStale"):format(data.stale), 1, 0.7, 0.3) end
     if data.produced > 0 then add(text("tabProduced"):format(data.produced), 0.7, 0.85, 1) end
     if data.missing > 0 then add(text("tabToGet"):format(data.missing), 1, 0.45, 0.35) end
     local list = others(data.itemID)

@@ -409,7 +409,7 @@ local function collectOwned()
     if not ok or type(count) ~= "number" then
         return D.put("owned", { "GetNumOwnedAuctions is not available" }, false)
     end
-    local lines, byStatus = {}, {}
+    local lines, byStatus, soldLines = {}, {}, {}
     local asGiven, timesQuantity, noBuyout, stacks = 0, 0, 0, 0
     for index = 1, count do
         local okInfo, info = call(AH.GetOwnedAuctionInfo, index)
@@ -437,6 +437,19 @@ local function collectOwned()
                     money(info.bidAmount), tostring(info.timeLeftSeconds), tostring(info.timeLeft),
                     yesNo(info.bidder ~= nil))
             end
+            if name == "Sold" then
+                -- every plain field the client delivers for a sold entry, so the price meaning can be checked
+                local fields = {}
+                for key, value in pairs(info) do
+                    local kind = type(value)
+                    if kind == "number" or kind == "boolean" then -- no names
+                        fields[#fields + 1] = tostring(key) .. "=" .. tostring(value)
+                    end
+                end
+                table.sort(fields)
+                soldLines[#soldLines + 1] = ("  sold id %s: %s"):format(tostring(info.auctionID),
+                    table.concat(fields, ", "))
+            end
         end
     end
     local summary = { ("auctions listed: %d; with a quantity above 1: %d"):format(count, stacks) }
@@ -445,8 +458,13 @@ local function collectOwned()
     summary[#summary + 1] = ("active without buyout: %d"):format(noBuyout)
     summary[#summary + 1] = ("value of active buyouts, both readings: %s if buyoutAmount is per auction, "
         .. "%s if it is per piece"):format(money(asGiven), money(timesQuantity))
-    summary[#summary + 1] = "CONFIRMED for commodities: buyoutAmount is the price of ONE piece (item 7079: quantity 4, "
-        .. "buyoutAmount 402 = 1608 in the full scan). NOT confirmed for non-commodities with a quantity above 1: "
+    for _, line in ipairs(soldLines) do summary[#summary + 1] = line end
+    summary[#summary + 1] = "SOLD commodity: buyoutAmount is the TOTAL of the sold pieces (seen: one auction "
+        .. "listed twice, sold quantity 4 with 120332 next to the active rest with 30083). Check it against the sale "
+        .. "invoice: its bid should equal this buyoutAmount"
+    summary[#summary + 1] = "CONFIRMED for commodities: ACTIVE buyoutAmount is the price of ONE piece (item 7079: "
+        .. "quantity 4, buyoutAmount 402 = 1608 in the full scan). "
+        .. "NOT confirmed for non-commodities with a quantity above 1: "
         .. "those are kept apart in the assets section and never added to a total"
     for _, line in ipairs(lines) do summary[#summary + 1] = line end
     D.put("owned", summary, count > 0)
@@ -659,7 +677,7 @@ local function collectAssets()
             .. "%d (raw %s, not counted)"):format(a.noBuyout, a.unconfirmed, money(a.unconfirmedRaw)))
         add(("expired %d, cancelled %d, state unknown %d; time left estimated from a band: %d"):format(a.expired,
             a.cancelled, a.unknown, a.estimatedTime))
-        add(("sold auctions in the list (UNCONFIRMED status): %d, gross %s, estimated net %s, price unclear %d"):format(
+        add(("sold auctions in the list: %d, gross %s, estimated net %s, price unclear %d"):format(
             a.sold, money(a.soldGross), money(a.soldNet), a.soldUnconfirmed))
     else
         add("own auctions: never read for this market (open the auction house)")
@@ -709,7 +727,8 @@ local function collectBook()
         t.pending.notAdded, t.pending.ambiguous and ", AMBIGUOUS" or "",
         t.pending.duplicateRisk and ", DOUBLE COUNTING RISK recognised" or ", no double counting"))
     add("events used: " .. table.concat(BOOK_EVENTS, ", "))
-    add("not confirmed on the client: status 'sold' of own auctions, AUCTION_CANCELED, AUCTION_HOUSE_AUCTION_CREATED")
+    add("not confirmed on the client: the sale invoice of a partly sold auction, AUCTION_CANCELED, "
+        .. "AUCTION_HOUSE_AUCTION_CREATED")
     for i = 1, math.min(MAX_BOOK_SAMPLES, #t.rows) do
         local r = t.rows[i]
         add(("sample %d: item %s, quantity %s, unit %s, state %s, left %s (%s), cost %s%s"):format(i,

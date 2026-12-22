@@ -81,12 +81,16 @@ function D.sections(row)
     local add = section(text("finAuctionState"))
     local when, whenColor = D.timeText(row)
     add(text("abd_status"), text("abst_" .. row.state))
-    add(text("abd_left"), when, whenColor)
+    local isSold = row.state == "sold" or row.state == "soldUnconfirmed"
+    add(text(isSold and "abd_payoutIn" or "abd_left"), when, whenColor)
     add(text("abd_confirmed"), row.seen and date("%d.%m. %H:%M", row.seen) or nil)
     add(text("abd_quantity"), row.quantity and tostring(row.quantity) or nil)
     add(text("abd_deposit"), row.deposit)
 
     add = section(text("finAuctionPrice"))
+    if row.semantics == "unknown" and row.rawPrice then
+        add(text("abd_rawPrice"), row.rawPrice, C.orange)
+    end
     add(text("abd_unit"), row.unit)
     add(text("abd_gross"), row.gross)
     add(text("abd_fee"), row.fee, nil, {
@@ -105,6 +109,24 @@ function D.sections(row)
     if cost and cost.known ~= nil and (cost.known > 0 or (cost.estimated or 0) > 0) then
         add(text("abd_costKnown"), cost.known)
         add(text("abd_costEstimated"), (cost.estimated or 0) > 0 and cost.estimated or nil, nil, { estimated = true })
+    end
+    -- where an estimate comes from: the reagents or the market price behind it, and what it leaves out
+    local trace = cost and cost.trace
+    if trace then
+        add(text("abd_traceBought"), (cost.known or 0) > 0 and cost.known or text("abd_traceNone"))
+        if trace.parts then
+            for _, part in ipairs(trace.parts) do
+                local name = assets.itemName(part.itemID) or ("item:" .. part.itemID)
+                add(text("abd_traceReagent"):format(tostring(part.quantity), name), part.unit * part.quantity, nil,
+                    { estimated = true })
+            end
+        else
+            add(text("abd_traceMarket"), trace.unit, nil, { estimated = true })
+        end
+        add(text("abd_traceAge"), trace.age and ageText(trace.age) or nil)
+        if trace.parts then
+            add(text("abd_traceLimits"), text("abd_traceIgnored"))
+        end
     end
     local replacement = row.replacement
     if replacement then

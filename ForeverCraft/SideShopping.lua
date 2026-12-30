@@ -618,6 +618,8 @@ local function createPanel()
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
     grip:SetScript("OnMouseDown", function() panel:StartSizing("BOTTOMRIGHT") end)
     grip:SetScript("OnMouseUp", remember)
+    -- hidden while the corner is held (merchant closed): the client's own sizing ends with the window
+    panel:HookScript("OnHide", function() pcall(panel.StopMovingOrSizing, panel) end)
 
     local scroll = CreateFrame("ScrollFrame", nil, inset, "UIPanelScrollFrameTemplate")
     panel.scroll = scroll

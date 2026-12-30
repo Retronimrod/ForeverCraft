@@ -225,7 +225,7 @@ check("deps: unrelated modules stay on", M.enabled("fishing"), true)
 check("deps: switching economy on switches prices on", (function() M.set("economy", true); return M.enabled("prices") end)(), true)
 M.resetDefaults()
 -- service: switched on only while something needs it
-for _, id in ipairs({ "guides", "shopping", "offers" }) do M.set(id, false) end
+for _, id in ipairs({ "guides", "shopping", "offers", "auctionhouse" }) do M.set(id, false) end
 check("service: recipes idle when no module needs them", M.enabled("recipes"), false)
 M.set("guides", true)
 check("service: recipes run again", M.enabled("recipes"), true)

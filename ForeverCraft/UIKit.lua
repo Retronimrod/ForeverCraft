@@ -1457,7 +1457,9 @@ function ui.layoutRail(root, groups)
     end
     for index = line + 1, #rail.separators do rail.separators[index]:Hide() end
     rail:SetSize(railWidth, y + PAD)
-    if root.SetClampRectInsets then root:SetClampRectInsets(0, railWidth, 0, 0) end
+    -- a protected window cannot be changed in combat: the client would block the call (ADDON_ACTION_BLOCKED)
+    local locked = InCombatLockdown and InCombatLockdown() and root.IsProtected and root:IsProtected()
+    if root.SetClampRectInsets and not locked then root:SetClampRectInsets(0, railWidth, 0, 0) end
     return rail
 end
 
@@ -1471,6 +1473,9 @@ holder:Hide()
 function addon.RegisterSecureControl(control)
     secureControls[#secureControls + 1] = control
 end
+
+-- For the interaction diagnosis: every registered secure control and the table of those that are parked.
+function addon.SecureControlState() return secureControls, parked end
 
 local function park(control)
     local state = { parent = control:GetParent(), points = {} }

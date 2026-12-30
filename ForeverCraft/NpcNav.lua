@@ -456,6 +456,12 @@ function nav.hide(who, byPlayer)
     panel:Hide()
 end
 
+-- Emergency reset (/fcresetui): the panel goes away whoever asked for it; nothing is remembered as "dismissed".
+function nav.reset()
+    owner, clicked = nil, nil
+    if panel and panel:IsShown() then panel:Hide() return true end
+end
+
 function nav.shown()
     return panel and panel:IsShown() and list and list[index] or nil
 end

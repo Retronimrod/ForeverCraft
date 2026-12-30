@@ -301,12 +301,13 @@ local function addStockLines(tooltip, link)
 end
 
 if TooltipDataProcessor and Enum.TooltipDataType then
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
+    local post = addon.tooltipConfig.guard("stock", function(tooltip)
         if (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip) or type(tooltip.GetItem) ~= "function" then return end
         if not addon.tooltipConfig.blockOn() then return end
         local _, link = tooltip:GetItem()
         if link then addStockLines(tooltip, link) end
     end)
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, post)
 end
 
 local events = CreateFrame("Frame")

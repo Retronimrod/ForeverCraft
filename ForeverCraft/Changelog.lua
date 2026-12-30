@@ -6,6 +6,55 @@ local _, addon = ...
 -- shows the English lines.
 -- luacheck: push max_line_length 400
 addon.changelog = {
+    { version = "0.1.231", date = "2026-12-22",
+        en = {
+            "New: the auction house window (side tab with the auction house icon, or /fcah). It works without the auction house: it then uses the stored prices and shows how old they are. Move, scale, resize and dock it like the other windows; it can be switched off in the settings.",
+            "New: \"Crafting\" shows which of your learned recipes pay off. Material cost is calculated level by level from the real offers, the auction fee is taken from the measured cut, and net profit, return and data quality are shown per recipe, sorted by profit with unreliable results never on top. Filters " ..
+                "for profession, category, tradeable, craftable from stock, minimum profit, return, capital and price age are saved in your profile.",
+            "New: a recipe window with materials (need, have, missing, price, source), the whole calculation step by step (owned materials versus materials still to buy, break-even price, net inflow) and the actions: to the recipe, add to the plan, missing materials to the shopping list, search in the auction " ..
+                "house and update prices. Nothing is bought, sold or crafted automatically.",
+            "Changed: a single overpriced offer, your own offers and stale prices never produce a recommendation; the figures name their reasons in a tooltip. Profits of several recipes are never added up, because they share materials and market offers.",
+            "Fixed: the data update workflow now names the missing repository secret CURSEFORGE_API_KEY instead of failing with an unclear error.",
+            "Fixed: the new windows (auction house, recipe details, auction details) no longer jump back to their docked place when you let go of them; " ..
+                "a window you hold stays exactly where the mouse put it, and late layout updates cannot move it. Freeing a window with the lock button keeps it where it is. " ..
+                "/fcmove records the next drags for the layout report.",
+            "Changed: the crafting table is easier to read: a more compact header, solid filter buttons instead of red ones, taller rows with a larger font, a wider item column, " ..
+                "column headings that always fit (\"Qty\" is no longer cut), and a small dot in front of recipes with a known cooldown.",
+            "Changed: the texts added in this version are translated into every language of the addon.",
+            "Fixed: a Lua error in the background budget (\"attempt to compare ... a secret number value\"): a protected movement speed is no longer compared or calculated with; " ..
+                "when the state is unknown, the smaller budget for a moving character is used.",
+            "Changed: the crafting table shows the profession as its original icon (full name in the tooltip), the data quality as a short mark (+++, ++, +, !, ?) with colour, " ..
+                "\"Unit price\" instead of \"Sale price\" (the tooltip lists quantity, gross sale, fee, net proceeds, profit and return of the whole craft), " ..
+                "the age of the prices in the header in green, yellow, orange or red, and a tooltip on the filters that tells why recipes are hidden.",
+            "Fixed: layout mode failed with a Lua error as soon as it started, left a control bar behind and closed the open windows for good. It now starts cleanly, and a start that fails removes everything it built.",
+            "Fixed: a window that is held with the mouse when combat starts, or whose mouse release got lost, is let go at once instead of staying held; waiting layout updates can be dropped safely, a module that several files clean up after now runs every clean-up, and the profession tab rail no longer changes a protected window in combat.",
+            "Changed: the item tooltip additions (prices, stock, gear comparison) can no longer pass an error on into the game's own tooltip code.",
+            "New: /fcdebug clicks, /fcdebug report, /fcdebug chat, /fcdebug reset and /fcdebug stop: an optional diagnosis for bag items or quest items that cannot be clicked (off by default, only reads, nothing private is stored), and /fcresetui, which closes ForeverCraft windows and clears temporary UI state without changing any saved data.",
+        },
+        de = {
+            "Neu: das Auktionshaus-Fenster (Seitenreiter mit dem Auktionshaus-Symbol oder /fcah). Es funktioniert auch ohne Auktionshaus: Dann nutzt es die gespeicherten Preise und zeigt ihr Alter. Verschieben, skalieren, Größe ändern und andocken wie bei den anderen Fenstern; in den Einstellungen abschaltbar.",
+            "Neu: „Herstellung“ zeigt, welche deiner gelernten Rezepte sich lohnen. Die Materialkosten werden Stufe für Stufe aus den echten Angeboten berechnet, die Auktionsgebühr stammt aus dem gemessenen Abzug, Nettogewinn, Rendite und Datenqualität stehen je Rezept in der Tabelle, sortiert nach Gewinn, " ..
+                "unzuverlässige Ergebnisse nie oben. Filter für Beruf, Kategorie, handelbar, aus Bestand herstellbar, Mindestgewinn, Rendite, Kapital und Preisalter werden im Profil gespeichert.",
+            "Neu: ein Rezeptfenster mit Materialien (Bedarf, Vorrat, Fehlmenge, Preis, Quelle), der ganzen Rechnung Schritt für Schritt (vorhandene Materialien gegen noch zu kaufende, Break-even-Preis, Netto-Zufluss) und den Aktionen: zum Rezept, in den Plan, Fehlendes auf die Einkaufsliste, im Auktionshaus " ..
+                "suchen und Preise aktualisieren. Es wird nichts automatisch gekauft, verkauft oder hergestellt.",
+            "Geändert: Ein einzelnes überhöhtes Angebot, deine eigenen Angebote und veraltete Preise führen nie zu einer Empfehlung; die Zahlen nennen ihre Gründe in einem Tooltip. Gewinne mehrerer Rezepte werden nie addiert, weil sie Materialien und Marktangebote teilen.",
+            "Behoben: Der Workflow für die Datenaktualisierung nennt jetzt das fehlende Repository-Secret CURSEFORGE_API_KEY, statt mit einem unklaren Fehler abzubrechen.",
+            "Behoben: Die neuen Fenster (Auktionshaus, Rezeptdetails, Auktionsdetails) springen beim Loslassen nicht mehr an ihren angedockten Platz zurück; " ..
+                "ein gehaltenes Fenster bleibt genau dort, wo die Maus es hinbringt, und späte Layout-Aktualisierungen können es nicht verschieben. Das Lösen mit dem Schloss-Knopf lässt das Fenster an seinem Platz. " ..
+                "/fcmove zeichnet die nächsten Verschiebungen für den Layout-Bericht auf.",
+            "Geändert: Die Herstellungstabelle ist besser lesbar: kompakterer Kopf, dezente Filterknöpfe statt roter, höhere Zeilen mit größerer Schrift, breitere Gegenstandsspalte, " ..
+                "Spaltenüberschriften, die immer passen („Menge“ wird nicht mehr abgeschnitten), und ein kleiner Punkt vor Rezepten mit bekannter Abklingzeit.",
+            "Geändert: Die in dieser Version ergänzten Texte sind in alle Sprachen des Addons übersetzt.",
+            "Behoben: ein Lua-Fehler im Hintergrund-Budget („attempt to compare ... a secret number value“): eine geschützte Bewegungsgeschwindigkeit wird nicht mehr verglichen oder verrechnet; " ..
+                "ist der Zustand unbekannt, gilt das kleinere Budget für eine bewegte Figur.",
+            "Geändert: Die Herstellungstabelle zeigt den Beruf als Originalsymbol (voller Name im Tooltip), die Datenqualität als kurze Marke (+++, ++, +, !, ?) mit Farbe, " ..
+                "„Stückpreis“ statt „Verkaufspreis“ (der Tooltip nennt Menge, Bruttoverkauf, Gebühr, Nettoerlös, Gewinn und Rendite der ganzen Herstellung), " ..
+                "das Alter der Preise in der Kopfzeile in Grün, Gelb, Orange oder Rot und einen Tooltip an den Filtern, der erklärt, warum Rezepte ausgeblendet sind.",
+            "Behoben: Der Layout-Modus brach beim Start mit einem Lua-Fehler ab, ließ eine Bedienleiste zurück und schloss die offenen Fenster dauerhaft. Er startet jetzt sauber, und ein fehlgeschlagener Start entfernt alles, was er aufgebaut hat.",
+            "Behoben: Ein Fenster, das beim Kampfbeginn mit der Maus gehalten wird oder dessen Loslassen verloren ging, wird sofort freigegeben, statt „gehalten“ zu bleiben; wartende Layout-Aktualisierungen lassen sich sicher verwerfen, ein Modul, das mehrere Dateien aufräumen, führt jetzt jedes Aufräumen aus, und die Reiterleiste des Berufefensters ändert im Kampf kein geschütztes Fenster mehr.",
+            "Geändert: Die Ergänzungen der Gegenstands-Tooltips (Preise, Bestand, Ausrüstungsvergleich) können einen Fehler nicht mehr in den Tooltip-Code des Spiels weiterreichen.",
+            "Neu: /fcdebug clicks, /fcdebug report, /fcdebug chat, /fcdebug reset und /fcdebug stop: eine optionale Diagnose für Taschen- oder Questgegenstände, die sich nicht anklicken lassen (standardmäßig aus, liest nur, nichts Privates wird gespeichert), sowie /fcresetui, das ForeverCraft-Fenster schließt und temporäre Oberflächenzustände löscht, ohne gespeicherte Daten zu ändern.",
+        } },
     { version = "0.1.230", date = "2026-12-22",
         en = {
             "Fixed: materials recorded as \"on the way\" could lower the shopping need for days and grew with every purchase. " ..

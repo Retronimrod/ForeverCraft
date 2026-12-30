@@ -463,6 +463,11 @@ local function hideHandle()
     if companion.handle then companion.handle:Hide() end
 end
 
+-- Emergency reset (/fcresetui): the small handle goes away; the next plan change brings it back.
+function companion.ResetTransient()
+    if companion.handle and companion.handle:IsShown() then companion.handle:Hide() return true end
+end
+
 local function render(jobs)
     local collapsed = companion.IsCollapsed()
     local L = addon.GetText()

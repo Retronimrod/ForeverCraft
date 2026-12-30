@@ -115,6 +115,11 @@ function D.lines()
         add("-- professions window: not open (open a recipe before creating the report)")
     end
 
+    local trace = W.moveTrace
+    add("-- window movement trace (%s, /fcmove switches it): %d events", trace and trace.on and "recording" or "off",
+        trace and #trace.log or 0)
+    for _, line in ipairs(trace and trace.log or {}) do add("%s", line) end
+
     add("-- problems: %d", #problems)
     for _, problem in ipairs(problems) do add(problem) end
     return lines, problems
@@ -138,4 +143,22 @@ function D.show()
     window:Show()
     window.edit:SetFocus()
     window.edit:HighlightText()
+end
+
+-- /fcmove: records the next window drags (start, stop, placements) for the layout report; /fcmove show opens it.
+-- Recording is off after a reload and costs nothing while off.
+-- luacheck: globals SLASH_FCMOVE1 SlashCmdList
+if SlashCmdList then
+    SLASH_FCMOVE1 = "/fcmove"
+    SlashCmdList["FCMOVE"] = function(argument)
+        local trace = W.moveTrace
+        if (argument or ""):lower():find("show", 1, true) then
+            D.show()
+            return
+        end
+        trace.on = not trace.on
+        if trace.on then trace.log = {} end
+        print("ForeverCraft: " .. (trace.on and "window movement is recorded (move a window, then /fcmove show)"
+            or "window movement recording off"))
+    end
 end

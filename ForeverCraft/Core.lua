@@ -1795,6 +1795,7 @@ local function attach()
             addon.CloseDisenchant()
             if addon.CloseProfessionGuide then addon.CloseProfessionGuide() end
         end, header)
+        local auctionHouseTab = addon.AttachAuctionHouse and addon.AttachAuctionHouse(root)
         local financeTab = addon.AttachFinance(root, function()
             leaveShopping()
             addon.CloseDisenchant()
@@ -1816,6 +1817,7 @@ local function attach()
             addon.AnchorProfessionSideTab(shoppingTab, last)
             addon.AnchorProfessionSideTab(bankTab, shoppingTab)
             addon.AnchorProfessionSideTab(financeTab, bankTab)
+            if auctionHouseTab then addon.AnchorProfessionSideTab(auctionHouseTab, financeTab) end
             -- One compact, coherent navigation rail for Blizzard's and ForeverCraft's tabs.
             -- Groups: overview and guides | the learned professions (as Blizzard shows them) | tools | bank, finance
             local professions = {}
@@ -1836,7 +1838,7 @@ local function attach()
             if disenchantTab and not disenchantTab:IsShown() then disenchantTab = nil end
             addon.ui.layoutRail(root, { { root.ProfessionsOverviewTab, gated(addon.guideTab, "guides") }, professions,
                 { disenchantTab, gated(shoppingTab, "shopping") },
-                { gated(bankTab, "bank"), gated(financeTab, "finance") } })
+                { gated(bankTab, "bank"), gated(financeTab, "finance"), gated(auctionHouseTab, "auctionhouse") } })
         end
         addon.ModulesChanged = function() if positionTab then positionTab() end end
         if root.RefreshRightTabs then hooksecurefunc(root, "RefreshRightTabs", positionTab) end

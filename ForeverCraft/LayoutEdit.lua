@@ -61,6 +61,8 @@ end
 
 local function makeStub(id, index)
     local stub = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    -- registered at once: a stub that fails half way is still hidden by E.stop (no mouse-taking leftover)
+    stubs[#stubs + 1] = stub
     stub.windowId = id
     local width, height = stubSize(id)
     stub:SetSize(width, height)
@@ -152,6 +154,8 @@ local function buildBar()
     bar:SetBackdropColor(0.11, 0.085, 0.062, 0.97)
     bar:SetBackdropBorderColor(0.72, 0.57, 0.34)
     bar:EnableMouse(true)
+    -- a frame is shown when it is created: hidden until E.start has filled it, so a failed start leaves nothing visible
+    bar:Hide()
     bar.title = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     bar.title:SetPoint("TOP", 0, -10)
     bar.hint = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -203,25 +207,33 @@ function E.start()
             W.hideQuietly(id)
         end
     end
-    if not bar then buildBar() end
-    bar.title:SetText(text("editTitle"))
-    bar.hint:SetText(text("editHint"))
-    bar.save:SetText(text("editSave"))
-    bar.cancel:SetText(text("editCancel"))
-    bar.resetAll:SetText(text("editResetAll"))
-    bar.lock.text:SetText(text("lockPositions"))
-    bar.lock:SetChecked(W.isLocked())
-    bar.save:Fit(100)
-    bar.cancel:Fit(100)
-    bar.resetAll:Fit(120)
-    bar:Show()
-    stubs = {}
-    local index = 0
-    for _, id in ipairs(W.ids()) do
-        if W.moduleAvailable(id) then
-            index = index + 1
-            stubs[#stubs + 1] = makeStub(id, index)
+    local ok, err = pcall(function()
+        if not bar then buildBar() end
+        bar.title:SetText(text("editTitle"))
+        bar.hint:SetText(text("editHint"))
+        bar.save:SetText(text("editSave"))
+        bar.cancel:SetText(text("editCancel"))
+        bar.resetAll:SetText(text("editResetAll"))
+        bar.lock.text:SetText(text("lockPositions"))
+        bar.lock:SetChecked(W.isLocked())
+        bar.save.Fit(100)
+        bar.cancel.Fit(100)
+        bar.resetAll.Fit(120)
+        bar:Show()
+        stubs = {}
+        local index = 0
+        for _, id in ipairs(W.ids()) do
+            if W.moduleAvailable(id) then
+                index = index + 1
+                makeStub(id, index)
+            end
         end
+    end)
+    if not ok then
+        -- nothing half built stays: stubs and bar are hidden, the windows come back, the mode is not left set
+        E.stop(true)
+        if bar and not bar.lock then bar:Hide(); bar = nil end
+        print("ForeverCraft: layout mode could not start (" .. tostring(err) .. ")")
     end
 end
 

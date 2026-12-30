@@ -766,6 +766,19 @@ function prices.quote(itemID, quantity, options)
         result.lots = lotsUsed
         if rec.unconfirmed then confirmed = false end
     end
+    -- how broad the foreign supply is (nil: the stored levels do not say): offers and sellers that offer pieces
+    do
+        local offers, owners = 0, 0
+        for _, level in ipairs(levels) do
+            local foreign = rec.lots and (level.q > 0 and level.q or 1) or level.q - level.own
+            if foreign > 0 then
+                offers = level.n and level.n > 0 and offers and offers + level.n or nil
+                owners = level.w and level.w > 0 and owners and owners + level.w or nil
+            end
+            if not offers and not owners then break end
+        end
+        result.offers, result.owners = offers, owners
+    end
     result.available = available
     result.missing = quantity - result.evaluated
     result.ownRemoved = ownRemoved

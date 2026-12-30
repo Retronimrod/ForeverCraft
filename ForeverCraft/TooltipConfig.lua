@@ -32,6 +32,23 @@ local byId = {}
 for _, info in ipairs(T.INFOS) do byId[info.id] = info end
 function T.info(id) return byId[id] end
 
+-- Every ForeverCraft tooltip hook runs inside the client's own item tooltip code (bag, quest, vendor items). An
+-- error of ours must never travel up into that code: the hook is guarded, the first error of each hook is printed once
+-- and every one is kept for /fcdebug report.
+local reported = {}
+function T.guard(name, hook)
+    return function(...)
+        local ok, err = pcall(hook, ...)
+        if not ok then
+            if addon.clickDiag then addon.clickDiag.note("tooltip error", name .. ": " .. tostring(err):sub(1, 90)) end
+            if not reported[name] then
+                reported[name] = true
+                print("ForeverCraft: tooltip hook '" .. name .. "' failed: " .. tostring(err))
+            end
+        end
+    end
+end
+
 local function section() return addon.profile.section("tooltips") end
 local function flat(key, defaultOff)
     local value = ForeverCraftDB and ForeverCraftDB[key]

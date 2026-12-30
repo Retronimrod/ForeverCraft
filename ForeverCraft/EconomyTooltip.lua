@@ -196,11 +196,12 @@ function addon.FormatDisenchantRowValue(evaluation)
 end
 
 if TooltipDataProcessor and Enum.TooltipDataType then
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
+    local post = addon.tooltipConfig.guard("economy", function(tooltip)
         -- Some item tooltips (embedded/comparison frames) have no GetItem; skip them.
         if not validTooltip(tooltip) or type(tooltip.GetItem) ~= "function" then return end
         if not addon.tooltipConfig.blockOn() then return end
         local _, link = tooltip:GetItem()
         if link then addEconomyLines(tooltip, link) end
     end)
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, post)
 end

@@ -7,6 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -251,7 +252,25 @@ def main():
     parser.add_argument("--force", action="store_true", help="Build even if the recipe data matches")
     parser.add_argument("--write", action="store_true", help="Also update the snapshots in the source folder")
     args = parser.parse_args()
-    archive = args.archive.read_bytes() if args.archive else fetch_forever_archive(os.environ["CURSEFORGE_API_KEY"])
+    if args.archive:
+        archive = args.archive.read_bytes()
+    else:
+        key = os.environ.get("CURSEFORGE_API_KEY", "").strip()
+        if not key:
+            # The upload token of the release workflow (secret CURSEFORGED) does NOT work for the data API: this
+            # needs its own API key from console.curseforge.com, stored as the repository secret CURSEFORGE_API_KEY.
+            print("::error title=CURSEFORGE_API_KEY missing::The repository secret CURSEFORGE_API_KEY (a CurseForge "
+                  "API key for api.curseforge.com/v1, read access to the files of mod 1558781) is not set or empty. "
+                  "The upload token CURSEFORGED cannot be used for this.")
+            raise SystemExit(2)
+        try:
+            archive = fetch_forever_archive(key)
+        except HTTPError as error:
+            if error.code in (401, 403):
+                print(f"::error title=CurseForge API refused the key::HTTP {error.code}: the API key in "
+                      "CURSEFORGE_API_KEY is invalid or has no access to the files endpoint.")
+                raise SystemExit(2)
+            raise
     upstream, build, rows, license_text = read_thresholds(archive)
     addon = ROOT / "ForeverCraft"
     current = (addon / "SkillThresholdData.lua").read_text()

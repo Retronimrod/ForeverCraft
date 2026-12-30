@@ -283,7 +283,7 @@ local function build()
         end,
         onDock = function()
             dock.Refresh()
-            D.Dock()
+            if addon.windows.isDocked("auctionDetail") then D.Dock() end
         end,
     })
     addon.ui.brandPortrait(frame)

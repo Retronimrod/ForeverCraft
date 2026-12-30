@@ -4,7 +4,7 @@
 ## Category: Professions
 ## IconTexture: Interface\AddOns\ForeverCraft\Art\ForeverCraftIcon
 ## Notes: Wider professions window and a reagent planner for WoW Forever.
-## Version: 0.1.230
+## Version: 0.1.231
 ## OptionalDeps: TradeSkillMaster, Auc-Advanced, Auctionator, ProfessionDB, ForeverData
 ## AllowLoadGameType: forever
 ## SavedVariables: ForeverCraftDB, ForeverCraftDisenchantLog, ForeverCraftDisenchant, ForeverCraftInventory, ForeverCraftFinance, ForeverCraftPrices
@@ -68,6 +68,7 @@ LayoutEdit.lua
 LayoutSettings.lua
 ReportWindow.lua
 LayoutDiag.lua
+ClickDiag.lua
 Intro.lua
 Bank.lua
 FinanceKit.lua
@@ -83,6 +84,10 @@ FinanceFlow.lua
 FinanceAuctionDetail.lua
 FinanceAuctions.lua
 FinanceView.lua
+CraftBoardLocales.lua
+CraftProfit.lua
+CraftBoard.lua
+CraftDetail.lua
 Fishing.lua
 WorkshopLog.lua
 ProfessionGuideData.lua

@@ -68,6 +68,7 @@ local SECTIONS = {
     { id = "crafting", title = "Crafting costs", how = "craft any recipe once after buying its materials, then Refresh" },
     { id = "lots", title = "Cost lots", how = "after a purchase or a craft, Refresh" },
     { id = "coverage", title = "Cost coverage", how = "Refresh" },
+    { id = "craftprofit", title = "Profitable crafting", how = "open the auction house window (/fcah), then Refresh" },
 }
 D.SECTIONS = SECTIONS
 
@@ -877,11 +878,21 @@ local function collectCoverage()
     D.put("coverage", lines, true)
 end
 
+-- 0.1.231: figures of the crafting profit analysis and the traceable calculation of the selected recipe
+local function collectCraftProfit()
+    local board = addon.craftBoard
+    if not (board and board.diagnosisLines) then return end
+    local lines = board.diagnosisLines()
+    lines[#lines + 1] = "selected recipe:"
+    for _, line in ipairs(board.traceLines(board.selected)) do lines[#lines + 1] = line end
+    D.put("craftprofit", lines, board.selected ~= nil)
+end
+
 -- Report ----------------------------------------------------------------------------------------------------------
 -- Collects what can be read right now; earlier data of places that are not open stays.
 function D.collect()
     for _, step in ipairs({ collectGeneral, collectCommodity, collectPrices, collectAssets, collectBook, collectLevels, collectPurchases,
-        collectCrafting, collectLots, collectCoverage }) do
+        collectCrafting, collectLots, collectCoverage, collectCraftProfit }) do
         local ok, err = pcall(step)
         if not ok then D.put("general", { "collecting failed: " .. tostring(err) }, false) end
     end

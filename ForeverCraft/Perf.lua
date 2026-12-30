@@ -31,17 +31,32 @@ local FLOOR_MS = 0.3 -- a slice always gets this much, so deferred work still pr
 local frameMs, lastBudget, lastStamp, spent = 16.7, {}, nil, 0
 local sampledAt
 
+-- A number the client protects ("secret") may not be compared or calculated with while the code is tainted. It is
+-- recognised with issecretvalue() before any comparison and never read, converted or worked around. A value that is
+-- missing, not a number or protected counts as "unknown" (nil).
+local function plain(value)
+    if type(value) ~= "number" then
+        return nil
+    end
+    local secret = rawget(_G, "issecretvalue")
+    if secret and secret(value) then
+        return nil
+    end
+    return value
+end
+perf.plain = plain
+
 local function framerate()
     local get = rawget(_G, "GetFramerate")
-    return get and get() or nil
+    return get and plain(get()) or nil
 end
 
 local function frameTime()
-    local stamp = GetTime and GetTime() or 0
+    local stamp = GetTime and plain(GetTime()) or 0
     if stamp ~= sampledAt then
         sampledAt = stamp
         local fps = framerate() or 60
-        if type(fps) ~= "number" or fps < 1 then
+        if fps < 1 then
             fps = 60
         end
         frameMs = frameMs + 0.2 * (1000 / fps - frameMs) -- smoothed, one sample per frame
@@ -49,11 +64,19 @@ local function frameTime()
     return frameMs
 end
 
--- the situation of the player (also read by the scan for its counters)
+-- the situation of the player (also read by the scan for its counters). An unknown speed (API missing, no number or a
+-- protected value) is treated as "moving": the conservative, smaller budget applies. The check costs one API call and a
+-- type test; there is no pcall and no retry.
 function perf.isMoving()
     local getSpeed = rawget(_G, "GetUnitSpeed")
-    local speed = getSpeed and getSpeed("player") or 0
-    return type(speed) == "number" and speed > 0
+    if not getSpeed then
+        return false
+    end
+    local speed = plain(getSpeed("player"))
+    if speed == nil then
+        return true
+    end
+    return speed > 0
 end
 
 function perf.inCombat()
@@ -89,7 +112,7 @@ end
 -- What other slices spent in the same frame is deducted (never below FLOOR_MS).
 function perf.slice(kind)
     local budget = perf.budget(kind)
-    local stamp = GetTime and GetTime() or 0
+    local stamp = GetTime and plain(GetTime()) or 0
     local used = (stamp == lastStamp) and spent or 0
     local available = math.max(FLOOR_MS, budget - used)
     local start = now()
@@ -99,7 +122,7 @@ end
 
 -- End of a slice: what it used counts against the other slices of the same frame.
 function perf.spend(startedAt)
-    local stamp = GetTime and GetTime() or 0
+    local stamp = GetTime and plain(GetTime()) or 0
     local used = now() - (startedAt or perf.sliceStart or now())
     if stamp == lastStamp then
         spent = spent + used
@@ -261,6 +284,8 @@ local function targets()
         { "costing", { "recordLot", "consume", "reserve" }, "costing." },
         { "planner", { "start", "request" }, "planner." },
         { "auctionDetail", { "Show", "Refresh", "Layout" }, "auctionDetail." },
+        { "craftProfit", { "calc", "analyze", "cachedRows", "summary" }, "craft." },
+        { "craftDetail", { "Show", "Refresh", "Layout" }, "craftDetail." },
     }
     return list, at
 end

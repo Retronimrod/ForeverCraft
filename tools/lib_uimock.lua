@@ -73,6 +73,21 @@ function Region:SetHeight(h) self._h = h; bump() end
 function Region:SetScale(s) self._scale = s end
 function Region:GetScale() return self._scale or 1 end
 function Region:GetParent() return self._parent end
+function Region:SetParent(parent)
+    local old = self._parent
+    if old then
+        for _, list in ipairs({ old._children, old._regions }) do
+            for index, child in ipairs(list) do if child == self then table.remove(list, index) break end end
+        end
+    end
+    self._parent = parent
+    if parent then
+        local list = (self._kind == "Texture" or self._kind == "FontString" or self._kind == "Line") and parent._regions
+            or parent._children
+        list[#list + 1] = self
+    end
+    bump()
+end
 function Region:GetName() return self._name end
 function Region:SetAlpha(a) self._alpha = a end
 function Region:GetAlpha() return self._alpha end
@@ -107,6 +122,7 @@ function Region:GetText() return self._text end
 function Region:SetFontObject(name) self._font = name; bump() end
 function Region:GetFontObject() return self._font end
 function Region:SetFont(_, size) self._size = size; bump() end
+function Region:GetFont() return "Fonts\\FRIZQT__.TTF", self._size or fontSize(self._font), "" end
 function Region:SetJustifyH(value) self._justifyH = value end
 function Region:SetJustifyV(value) self._justifyV = value end
 function Region:SetWordWrap(value) self._wrap = value and true or false end
@@ -174,6 +190,23 @@ function Region:Enable() self._enabled = true end
 function Region:Disable() self._enabled = false end
 function Region:EnableMouse(value) self._mouse = value and true or false end
 function Region:IsMouseEnabled() return self._mouse end
+-- interaction state (0.1.231): what the interaction diagnosis and the emergency reset read
+function Region:GetObjectType() return self._kind end
+function Region:GetEffectiveAlpha()
+    local alpha, current = 1, self
+    while current do alpha = alpha * (current._alpha or 1); current = current._parent end
+    return alpha
+end
+function Region:GetEffectiveScale()
+    local scale, current = 1, self
+    while current do scale = scale * (current._scale or 1); current = current._parent end
+    return scale
+end
+function Region:IsProtected() return self._protected == true end
+function Region:IsForbidden() return false end
+function Region:GetChildren() return unpack(self._children) end
+function Region:SetAttribute(name, value) self._attributes = self._attributes or {}; self._attributes[name] = value end
+function Region:GetAttribute(name) return self._attributes and self._attributes[name] end
 function Region:SetFrameLevel(value) self._level = value end
 function Region:GetFrameLevel() return self._level or ((self._parent and self._parent:GetFrameLevel() or 0) + 1) end
 function Region:SetFrameStrata(value) self._strata = value end
@@ -376,7 +409,21 @@ function mock.install(opts)
 end
 
 function mock.setScreen(w, h) screenW, screenH = w, h; bump() end
+-- average glyph advance as a share of the font size (default 0.56); a larger value is the pessimistic case
+function mock.setGlyph(value) GLYPH = value or 0.56; bump() end
 function mock.bump() bump() end
+-- EnumerateFrames over every frame the mock has made (textures and font strings are not frames)
+function mock.enumerateFrames()
+    local list = {}
+    for object in pairs(all) do
+        if object._kind ~= "Texture" and object._kind ~= "FontString" and object._kind ~= "Line" then
+            list[#list + 1] = object
+        end
+    end
+    local at = {}
+    for index, object in ipairs(list) do at[object] = index end
+    return function(previous) return list[(previous and at[previous] or 0) + 1] end
+end
 function mock.all() return all end
 function mock.measure(text, fontName) return measure(text, fontSize(fontName)) end
 return mock

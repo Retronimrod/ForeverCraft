@@ -33,6 +33,7 @@ M.DEFINITIONS = {
     { id = "fishing", kind = "feature", icon = "settings" },
     { id = "bank", kind = "feature", icon = "bank" },
     { id = "finance", kind = "feature", requires = { "bank", "prices" }, icon = "finance" },
+    { id = "auctionhouse", kind = "feature", requires = { "recipes", "prices" }, icon = "auctionHouse" },
     { id = "tooltips", kind = "feature", icon = "settings" },
     { id = "castbox", kind = "feature", icon = "miniGuide" },
 }
@@ -178,8 +179,10 @@ function M.ticker(id, seconds, fn)
 end
 
 -- Start / stop hooks of a module (state that is not an event or a timer: a hidden frame, a cache).
+-- Several files may hook the same module: every hook is kept (a later one must not drop an earlier clean-up).
 function M.hooks(id, onStart, onStop)
-    started[id] = { start = onStart, stop = onStop }
+    started[id] = started[id] or {}
+    table.insert(started[id], { start = onStart, stop = onStop })
 end
 
 local function stop(id)
@@ -192,8 +195,9 @@ local function stop(id)
             if record.handle then record.handle:Cancel() record.handle = nil end
         end
     end
-    local hook = started[id]
-    if hook and hook.stop then pcall(hook.stop) end
+    for _, hook in ipairs(started[id] or {}) do
+        if hook.stop then pcall(hook.stop) end
+    end
 end
 
 local function start(id)
@@ -208,8 +212,9 @@ local function start(id)
             end
         end
     end
-    local hook = started[id]
-    if hook and hook.start then pcall(hook.start) end
+    for _, hook in ipairs(started[id] or {}) do
+        if hook.start then pcall(hook.start) end
+    end
 end
 
 -- Brings every module to the state the switches say (after a switch, a profile change or at login).

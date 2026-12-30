@@ -69,6 +69,48 @@ stamp = stamp + 1
 local limit3, budget3 = perf.slice("scan")
 check("the next frame starts fresh", limit3 - virtual, budget3)
 
+-- 1b. protected ("secret") client values (0.1.231): never compared, an unknown speed gives the conservative budget -----------
+-- A number cannot be made to fail on comparison in plain Lua, so the secret is a sentinel that would read as "standing
+-- still" (negative) if it were compared: the conservative answer (moving) proves the protected path was taken.
+local SECRET = -123.5
+local realSecret = issecretvalue
+issecretvalue = function(v) return v == SECRET end
+local realGetSpeed = GetUnitSpeed
+speed = 0
+check("normal speed 0: not moving", perf.isMoving(), false)
+speed = 7
+check("normal speed 7: moving", perf.isMoving(), true)
+speed = SECRET
+check("protected speed: treated as moving (conservative)", perf.isMoving(), true)
+fps = 60 settle(80)
+check("protected speed: the budget is the moving budget", perf.budget("scan") <= 2.5, true)
+speed = nil
+check("missing speed (nil): conservative", perf.isMoving(), true)
+speed = "fast"
+check("speed of the wrong type: conservative", perf.isMoving(), true)
+GetUnitSpeed = nil
+check("no GetUnitSpeed in the client: not moving", perf.isMoving(), false)
+GetUnitSpeed = realGetSpeed
+speed = 0 settle(5)
+-- a protected frame rate and clock never reach a comparison either
+fps = SECRET
+local okFps = pcall(function() settle(3) end)
+check("protected frame rate: no error, smoothed value stays sane", okFps and perf.frameMs() > 0 and perf.frameMs() < 100, true)
+fps = 60 settle(80)
+local realStamp = GetTime
+GetTime = function() return SECRET end
+local okSlice = pcall(function() perf.slice("scan") perf.spend() end)
+check("protected clock: slice/spend do not fail", okSlice, true)
+GetTime = realStamp
+check("without issecretvalue (older clients) normal values still work", (function()
+    issecretvalue = nil
+    speed = 7
+    local r = perf.isMoving()
+    speed = 0
+    return r
+end)(), true)
+issecretvalue = realSecret
+
 -- 2. the measurement ---------------------------------------------------------------------------------------------------------------------------
 check("off by default", perf.active, false)
 check("a section costs nothing while off", perf.begin("x"), false)

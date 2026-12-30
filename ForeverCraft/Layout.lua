@@ -46,6 +46,10 @@ W.DECLARED = {
     { id = "intro", title = "winIntro", width = 600, height = 470 },
     { id = "auctionDetail", title = "winAuctionDetail", module = "finance", dockable = true, width = 420, height = 540,
         resize = { 360, 380, 700, 1000 } },
+    { id = "auctionHouse", title = "winAuctionHouse", module = "auctionhouse", dockable = true, width = 900,
+        height = 600, resize = { 640, 420, 1500, 1000 } },
+    { id = "craftDetail", title = "winCraftDetail", module = "auctionhouse", dockable = true, width = 520, height = 600,
+        resize = { 440, 400, 800, 1000 } },
     { id = "auctionDiag", title = "winAuctionDiag", width = 640, height = 520, resize = { 520, 360, 1100, 900 } },
 }
 
@@ -222,7 +226,13 @@ function W.setDocked(id, docked)
     if not W.isDockable(id) then return end
     local data = record(id, true)
     data.free = not docked or nil
-    if docked then data.left, data.top = nil, nil end
+    if docked then
+        data.left, data.top = nil, nil
+    else
+        -- freeing a window keeps it where it is; without this it would be placed by its (docked) default
+        local frame = byId[id].frame
+        if frame and frame.IsShown and frame:IsShown() then W.saveFrame(id) end
+    end
     W.apply(id)
     local entry = byId[id]
     if entry.onDock then entry.onDock(docked) end
@@ -304,6 +314,28 @@ end
 
 local pending = {}  -- applies that wait for the end of combat (protected frames)
 
+-- Movement trace (off by default, switched by /fcmove): the last events of drags and placements, for the layout report.
+-- Costs one table lookup per event while off; nothing is recorded per frame.
+W.moveTrace = { on = false, log = {} }
+local function geometry(frame)
+    if not frame or not frame.GetLeft or not frame:GetLeft() then return "?" end
+    local scale = frame.GetEffectiveScale and frame:GetEffectiveScale() or 1
+    return ("left %.1f top %.1f (screen %.1f/%.1f) size %.0fx%.0f scale %.3f"):format(frame:GetLeft(), frame:GetTop(),
+        frame:GetLeft() * scale, frame:GetTop() * scale, frame:GetWidth() or 0, frame:GetHeight() or 0,
+        frame.GetScale and frame:GetScale() or 1)
+end
+local function trace(entry, what)
+    local t = W.moveTrace
+    if not t.on then return end
+    local x, y = 0, 0
+    if GetCursorPosition then x, y = GetCursorPosition() end
+    local log = t.log
+    log[#log + 1] = ("%s %s %s docked=%s cursor %.1f/%.1f UIParent scale %.3f"):format(entry.id, what,
+        geometry(entry.frame), tostring(W.isDocked(entry.id)), x or 0, y or 0,
+        UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1)
+    if #log > 40 then table.remove(log, 1) end
+end
+
 local function blocked(frame)
     return InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected()
 end
@@ -344,6 +376,17 @@ function W.apply(id)
     local frame = entry and entry.frame
     if not frame then return end
     if blocked(frame) then pending[id] = true return end
+    -- the player holds the window: nothing may put it anywhere else (a late callback, a profile change, a data update).
+    -- A drag whose mouse button is long released (OnDragStop never came) is ended here, never held for ever.
+    if entry.dragging then
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") and W.finishDrag then
+            W.finishDrag(entry, "stale")
+        else
+            entry.applyAfterDrag = true
+            trace(entry, "apply skipped while dragging")
+            return
+        end
+    end
     applySize(entry)
     local scale = W.effectiveScale(id)
     if not entry.def.keepScale then
@@ -439,6 +482,65 @@ local function addGrip(entry)
     grip:SetScript("OnMouseUp", stop)
 end
 
+-- The end of a drag (mouse released, or found stale): the place is kept, a dock is left, a late apply runs.
+function W.finishDrag(entry, how)
+    local frame = entry.frame
+    if not entry.dragging then return end
+    -- the client's own move is stopped unless the release already did it (OnDragStop)
+    if how ~= "stop" and frame then pcall(frame.StopMovingOrSizing, frame) end
+    entry.dragging = nil
+    W.saveFrame(entry.id)
+    trace(entry, "drag " .. how)
+    if entry.onDock and not W.isDocked(entry.id) then entry.onDock(false) end
+    if entry.applyAfterDrag then
+        entry.applyAfterDrag = nil
+        W.apply(entry.id)
+    end
+    trace(entry, "after drag")
+end
+
+-- Ends every drag and resize that is in progress (combat begins, emergency reset): the client's own move or size is
+-- stopped, the state flags are cleared and nothing stays "held". Only ForeverCraft's own frames; a refusal of the
+-- client
+-- (protected frame in combat) is caught. -> number of interactions that were ended
+function W.endInteractions()
+    local ended = 0
+    for _, id in ipairs(order) do
+        local entry = byId[id]
+        if entry and entry.sizing and entry.stopSizing then
+            pcall(entry.stopSizing)
+            entry.sizing = nil
+            ended = ended + 1
+        end
+        if entry and entry.dragging then
+            local frame = entry.frame
+            if frame and not blocked(frame) then W.finishDrag(entry, "ended") else entry.dragging = nil end
+            ended = ended + 1
+        end
+    end
+    return ended
+end
+
+-- Applies that waited for the end of combat are dropped (emergency reset); the windows keep what they show now.
+function W.discardPending()
+    local count = 0
+    for id in pairs(pending) do pending[id] = nil; count = count + 1 end
+    return count
+end
+
+-- What is in progress now, for the interaction diagnosis.
+function W.interactionState()
+    local list = {}
+    for _, id in ipairs(order) do
+        local entry = byId[id]
+        if entry and (entry.dragging or entry.sizing or pending[id]) then
+            list[#list + 1] = ("%s:%s%s%s"):format(id, entry.dragging and "dragging " or "",
+                entry.sizing and "sizing " or "", pending[id] and "pending" or "")
+        end
+    end
+    return list
+end
+
 -- Binds a created frame to its registration: drag by the frame itself, save, scale, clamp, closed-by-player.
 -- opts.customDrag: the window has its own drag code and calls W.setPosition itself.
 -- opts.onPlace(left, top): the window places itself (left/top nil = its own default or its dock).
@@ -462,23 +564,27 @@ function W.attach(id, frame, opts)
         frame:SetScript("OnDragStart", function(self)
             if W.isLocked() or blocked(self) then return end
             if W.isDocked(id) then notice("winDetached") end
-            self:StartMoving()
+            trace(entry, "drag start")
             entry.dragging = true
+            self:StartMoving()
         end)
         frame:SetScript("OnDragStop", function(self)
-            self:StopMovingOrSizing()
+            pcall(self.StopMovingOrSizing, self)
             if not entry.dragging then return end
-            entry.dragging = nil
-            W.saveFrame(id)
-            if entry.onDock and not W.isDocked(id) then entry.onDock(false) end
+            W.finishDrag(entry, "stop")
         end)
     end
-    frame:HookScript("OnShow", function() W.apply(id) end)
+    frame:HookScript("OnShow", function()
+        if addon.clickDiag then addon.clickDiag.note("show", id) end
+        W.apply(id)
+    end)
     frame:HookScript("OnHide", function()
+        if addon.clickDiag then addon.clickDiag.note("hide", id) end
         if entry.stopSizing then entry.stopSizing() end
         if entry.dragging then
-            frame:StopMovingOrSizing()
+            pcall(frame.StopMovingOrSizing, frame)
             entry.dragging = nil
+            entry.applyAfterDrag = nil
         end
         -- a hide the window did not ask for itself is the player's close (X button, Escape)
         if not entry.quiet and not W.editing then entry.userClosed = true end
@@ -580,11 +686,16 @@ end
 local events = CreateFrame and CreateFrame("Frame")
 if events then
     for _, name in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED", "PLAYER_REGEN_ENABLED",
-        "PLAYER_ENTERING_WORLD" }) do
+        "PLAYER_REGEN_DISABLED", "PLAYER_ENTERING_WORLD" }) do
         pcall(events.RegisterEvent, events, name)
     end
     events:SetScript("OnEvent", function(_, event)
-        if event == "PLAYER_REGEN_ENABLED" then
+        if addon.clickDiag then addon.clickDiag.note(event) end
+        if event == "PLAYER_REGEN_DISABLED" then
+            -- a window that is held or resized when the lockdown starts is released: no half-finished interaction
+            -- survives into combat (the late OnDragStop of a protected frame would be refused)
+            W.endInteractions()
+        elseif event == "PLAYER_REGEN_ENABLED" then
             local ids = {}
             for id in pairs(pending) do ids[#ids + 1] = id end
             for _, id in ipairs(ids) do pending[id] = nil; W.apply(id) end

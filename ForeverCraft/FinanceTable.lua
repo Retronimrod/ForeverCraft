@@ -13,8 +13,11 @@ local SIDE = 6
 
 -- spec: columns, rowHeight, sortKey, descending, onSort(key, descending), onSelect(row), isSelected(row),
 -- tooltip(owner, row), emptyIcon
+-- optional (0.1.231, used by the crafting board): fitHeaders (a column is never narrower than its own heading, so a
+-- heading is not cut to "Me..."), cellSize (font size of the cells), stripe (alpha of every second row), selectedColor
 -- column: id, title, justify, min, max, flex, priority, sortable (default true), icon (item icon before the text),
 --   text(row), money(row) -> copper (nil = unknown), signed, color(row) -> colour, tip (header tooltip line)
+--   glyph(row) -> texture path (0.1.231): a small picture centred in the cell instead of text, glyphSize (default 18)
 function K.table(parent, spec)
     local t = {
         cols = spec.columns,
@@ -37,6 +40,23 @@ function K.table(parent, spec)
     head.line:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, 0)
     head.line:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, 0)
     t.buttons = {}
+    local ARROW_ROOM = 12
+    -- the width a column needs: its own minimum, and with fitHeaders the width of the heading (+ arrow room)
+    local probe
+    local function minOf(column)
+        if not spec.fitHeaders then
+            return column.min
+        end
+        if column.headWidth == nil or column.headTitle ~= column.title then
+            probe = probe or ui.text(head, "GameFontNormalSmall", "LEFT")
+            probe:SetText(column.title or "")
+            column.headTitle = column.title
+            local arrow = column.sortable ~= false and ARROW_ROOM or 0
+            column.headWidth = math.ceil(probe:GetStringWidth() or 0) + arrow + 6
+            probe:SetText("")
+        end
+        return math.max(column.min, column.headWidth)
+    end
     for index, column in ipairs(t.cols) do
         local button = CreateFrame("Button", nil, head)
         button.column = column
@@ -102,7 +122,7 @@ function K.table(parent, spec)
             local total, count = SIDE * 2, 0
             for _, column in ipairs(t.cols) do
                 if visible[column] then
-                    total = total + column.min
+                    total = total + minOf(column)
                     count = count + 1
                 end
             end
@@ -127,7 +147,7 @@ function K.table(parent, spec)
         local widths, extra, flexTotal = {}, math.max(0, available - need()), 0
         for _, column in ipairs(t.cols) do
             if visible[column] then
-                widths[column] = column.min
+                widths[column] = minOf(column)
                 flexTotal = flexTotal + (column.flex or 0)
             end
         end
@@ -171,7 +191,7 @@ function K.table(parent, spec)
     end
 
     local function placeHeader()
-        local arrowRoom = 12
+        local arrowRoom = ARROW_ROOM
         for _, button in ipairs(t.buttons) do
             local column = button.column
             local place = t.place[column.id]
@@ -211,13 +231,18 @@ function K.table(parent, spec)
         row.tint:Hide()
         row.selected = row:CreateTexture(nil, "BACKGROUND", nil, 1)
         row.selected:SetAllPoints()
-        row.selected:SetColorTexture(C.selected[1], C.selected[2], C.selected[3], C.selected[4])
+        local chosen = spec.selectedColor or C.selected
+        row.selected:SetColorTexture(chosen[1], chosen[2], chosen[3], chosen[4])
         row.selected:Hide()
         ui.rowHighlight(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(spec.iconSize or L.icon, spec.iconSize or L.icon)
         row.cells = {}
+        row.glyphs = {}
         for _, column in ipairs(t.cols) do
+            if column.glyph then
+                row.glyphs[column.id] = row:CreateTexture(nil, "ARTWORK")
+            end
             row.cells[column.id] = ui.text(row, "GameFontHighlightSmall", column.justify or "LEFT")
             row.cells[column.id].truncates = column.money == nil -- names and descriptions end in "..."; money never does
         end
@@ -238,6 +263,16 @@ function K.table(parent, spec)
         return row
     end
 
+    -- the font object's own face and flags at the size the owner asked for
+    local function sized(cell)
+        if spec.cellSize and cell.GetFont then
+            local path, _, flags = cell:GetFont()
+            if path then
+                cell:SetFont(path, spec.cellSize, flags)
+            end
+        end
+    end
+
     -- repaints the visible rows from the list (cheap; called while scrolling)
     function t.Paint()
         if not t.w then
@@ -255,7 +290,7 @@ function K.table(parent, spec)
                 row:ClearAllPoints()
                 row:SetPoint("TOPLEFT", t.body, "TOPLEFT", 0, -(index - 1) * rowH)
                 row:SetSize(t.avail, rowH)
-                row.stripe:SetColorTexture(1, 1, 1, (first + index) % 2 == 0 and C.stripe[4] or 0)
+                row.stripe:SetColorTexture(1, 1, 1, (first + index) % 2 == 0 and (spec.stripe or C.stripe[4]) or 0)
                 row.selected:SetShown(spec.isSelected ~= nil and spec.isSelected(data) or false)
                 local tint = spec.tint and spec.tint(data)
                 if tint then
@@ -274,12 +309,23 @@ function K.table(parent, spec)
                         cell:SetWidth(width)
                         cell:SetHeight(rowH)
                         cell:SetJustifyV("MIDDLE")
-                        if column.money then
+                        local glyph = row.glyphs[column.id]
+                        if glyph then
+                            local size = column.glyphSize or 18
+                            glyph:ClearAllPoints()
+                            glyph:SetSize(size, size)
+                            glyph:SetPoint("CENTER", row, "LEFT", place.x + place.w / 2, 0)
+                            glyph:SetTexture(column.glyph(data) or "Interface\\Icons\\INV_Misc_QuestionMark")
+                            glyph:Show()
+                            cell:SetText("")
+                        elseif column.money then
                             local copper, estimated = column.money(data)
                             cell:SetFontObject("GameFontHighlightSmall")
+                            sized(cell)
                             K.fitMoney(cell, copper, width, { signed = column.signed, estimated = estimated })
                         else
                             cell:SetFontObject("GameFontHighlightSmall")
+                            sized(cell)
                             cell:SetText(column.text and column.text(data) or "")
                         end
                         K.setColor(cell, column.color and column.color(data) or (column.money and C.white or C.text))
@@ -292,6 +338,9 @@ function K.table(parent, spec)
                         end
                     else
                         cell:Hide()
+                        if row.glyphs[column.id] then
+                            row.glyphs[column.id]:Hide()
+                        end
                     end
                 end
                 row.icon:SetShown(iconColumn ~= nil)

@@ -687,13 +687,14 @@ function gearUI.AddComparison(tooltip, itemID)
 end
 
 if TooltipDataProcessor and Enum and Enum.TooltipDataType then
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
+    local post = addon.tooltipConfig.guard("gear", function(tooltip)
         if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
         if not tooltipOn() or not ownProfession() or type(tooltip.GetItem) ~= "function" then return end
         local _, link, id = tooltip:GetItem()
         id = id or (type(link) == "string" and tonumber(link:match("item:(%d+)")))
         if id and gearUI.IsOutput(id) then gearUI.AddComparison(tooltip, id) end
     end)
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, post)
 end
 
 -- Refresh --------------------------------------------------------------------------------------
